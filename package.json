@@ -1,0 +1,35 @@
+{
+  "name": "rivet-tiny-worlds",
+  "version": "0.1.0",
+  "private": true,
+    "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm build && pnpm start:local",
+    "build": "vite build --config web/vite.config.ts",
+    "start": "node server/main.ts",
+    "start:local": "node server/local.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.1.5",
+    "@rivetkit/effect": "file:./rivetkit-effect-3.1.2-rc.7.tgz",
+    "effect": "4.1.5",
+    "rivetkit": "3.1.2-rc.7"
+  },
+  "devDependencies": {
+    "@effect/platform-browser": "4.1.5",
+    "@effect/vitest": "4.1.5",
+    "@foldkit/vite-plugin": "0.29.1",
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/node": "^22.18.1",
+    "foldkit": "0.171.0",
+    "tailwindcss": "^4.3.3",
+    "tone": "^15.1.22",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.1",
+    "vitest": "5.1.1"
+  },
+  "packageManager": "pnpm@11.18.0"
+}

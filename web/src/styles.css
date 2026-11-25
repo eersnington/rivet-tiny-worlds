@@ -1,0 +1,739 @@
+@import "tailwindcss";
+
+/*
+ * Every color is from the PICO-8 palette. Pixels are whole: canvases scale by
+ * whole numbers with `image-rendering: pixelated`, and movement steps by one
+ * art pixel (`--px`), never by fractions.
+ */
+:root {
+	--bg: #fff1e8;
+	--ink: #1d2b53;
+	--dim: #83769c;
+	--panel: #ffccaa;
+	--glow-a: #ffec27;
+	--glow-b: #ffa300;
+	--stars: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' shape-rendering='crispEdges'%3E%3Crect x='7' y='11' width='1' height='1' fill='%2383769c'/%3E%3Crect x='53' y='4' width='1' height='1' fill='%23c2c3c7'/%3E%3Crect x='81' y='29' width='1' height='1' fill='%2383769c'/%3E%3Crect x='30' y='42' width='1' height='1' fill='%23ffccaa'/%3E%3Crect x='66' y='61' width='1' height='1' fill='%2383769c'/%3E%3Crect x='14' y='77' width='1' height='1' fill='%23c2c3c7'/%3E%3Crect x='45' y='88' width='1' height='1' fill='%2383769c'/%3E%3Crect x='90' y='83' width='1' height='1' fill='%23ffccaa'/%3E%3C/svg%3E");
+
+	color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) {
+		--bg: #000000;
+		--ink: #fff1e8;
+		--dim: #83769c;
+		--panel: #1d2b53;
+		--stars: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' shape-rendering='crispEdges'%3E%3Crect x='7' y='11' width='1' height='1' fill='%23fff1e8'/%3E%3Crect x='53' y='4' width='1' height='1' fill='%2383769c'/%3E%3Crect x='81' y='29' width='1' height='1' fill='%23c2c3c7'/%3E%3Crect x='30' y='42' width='1' height='1' fill='%2329adff'/%3E%3Crect x='66' y='61' width='1' height='1' fill='%23fff1e8'/%3E%3Crect x='14' y='77' width='1' height='1' fill='%2383769c'/%3E%3Crect x='45' y='88' width='1' height='1' fill='%23ffec27'/%3E%3Crect x='90' y='83' width='1' height='1' fill='%23c2c3c7'/%3E%3C/svg%3E");
+
+		color-scheme: dark;
+	}
+}
+
+@theme inline {
+	--color-ink: var(--ink);
+	--color-dim: var(--dim);
+	--color-paper: var(--bg);
+}
+
+@layer base {
+	body {
+		background: var(--bg);
+		color: var(--ink);
+	}
+	button {
+		cursor: pointer;
+	}
+	button:disabled {
+		cursor: default;
+	}
+}
+
+@layer components {
+	.sky {
+		background: var(--bg);
+	}
+
+	.stars {
+		position: fixed;
+		inset: 0;
+		background-image: var(--stars);
+		background-size: 288px 288px;
+		image-rendering: pixelated;
+		pointer-events: none;
+	}
+
+	.pixel-font {
+		font-family: "Silkscreen", ui-monospace, monospace;
+		font-weight: 400;
+		line-height: 1;
+		-webkit-font-smoothing: none;
+		font-smooth: never;
+	}
+
+	.pixel-canvas {
+		display: block;
+		image-rendering: pixelated;
+	}
+
+	/* A box with notched pixel corners. */
+	.pixel-box,
+	.pixel-button {
+		background: var(--panel);
+		color: var(--ink);
+		box-shadow:
+			0 -4px 0 0 var(--ink),
+			0 4px 0 0 var(--ink),
+			-4px 0 0 0 var(--ink),
+			4px 0 0 0 var(--ink);
+	}
+	.pixel-button {
+		padding: 8px 12px;
+		margin: 4px;
+		min-height: 40px;
+	}
+	.pixel-button:hover {
+		translate: 0 -4px;
+		box-shadow:
+			0 -4px 0 0 var(--ink),
+			0 4px 0 0 var(--ink),
+			-4px 0 0 0 var(--ink),
+			4px 0 0 0 var(--ink),
+			0 8px 0 0 var(--dim);
+	}
+	.pixel-button:active {
+		translate: 0 4px;
+	}
+	.pixel-button.is-on {
+		background: var(--glow-b);
+		color: #1d2b53;
+	}
+	.pixel-button.is-danger {
+		background: #ff004d;
+		color: #fff1e8;
+	}
+	.pixel-icon {
+		display: inline-block;
+		flex-shrink: 0;
+		background: currentColor;
+		image-rendering: pixelated;
+	}
+
+	/* The speaker shows the level of what is playing, in three bars. */
+	.sound-bars .bar {
+		display: block;
+		width: 3px;
+		background: currentColor;
+		opacity: 0.25;
+	}
+	.sound-bars .bar-1 {
+		height: 6px;
+	}
+	.sound-bars .bar-2 {
+		height: 12px;
+	}
+	.sound-bars .bar-3 {
+		height: 18px;
+	}
+	.sound-toggle[data-level="1"] .bar-1,
+	.sound-toggle[data-level="2"] .bar-1,
+	.sound-toggle[data-level="2"] .bar-2,
+	.sound-toggle[data-level="3"] .bar {
+		opacity: 1;
+	}
+
+	/* GALAXY */
+
+	.planet {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 8px;
+	}
+	.island-canvas {
+		width: calc(var(--w) * var(--px));
+		height: calc(var(--h) * var(--px));
+	}
+	.drift {
+		animation: drift var(--drift-time) steps(1) infinite;
+		animation-delay: var(--drift-delay);
+	}
+	@keyframes drift {
+		0%,
+		100% {
+			translate: 0 0;
+		}
+		25%,
+		75% {
+			translate: 0 calc(var(--px) * -1);
+		}
+		50% {
+			translate: 0 calc(var(--px) * -2);
+		}
+	}
+
+	/* An outline around your island, one art pixel wide, that flickers. */
+	.planet-mine .island-canvas {
+		animation: glow 0.8s steps(1) infinite;
+	}
+	@keyframes glow {
+		0%,
+		100% {
+			filter: drop-shadow(var(--px) 0 0 var(--glow-a)) drop-shadow(calc(var(--px) * -1) 0 0 var(--glow-a))
+				drop-shadow(0 var(--px) 0 var(--glow-a)) drop-shadow(0 calc(var(--px) * -1) 0 var(--glow-a));
+		}
+		50% {
+			filter: drop-shadow(var(--px) 0 0 var(--glow-b)) drop-shadow(calc(var(--px) * -1) 0 0 var(--glow-b))
+				drop-shadow(0 var(--px) 0 var(--glow-b)) drop-shadow(0 calc(var(--px) * -1) 0 var(--glow-b));
+		}
+	}
+	.planet:not(.planet-mine):not(:disabled):hover .island-canvas,
+	.planet:not(.planet-mine):focus-visible .island-canvas {
+		filter: drop-shadow(var(--px) 0 0 var(--ink)) drop-shadow(calc(var(--px) * -1) 0 0 var(--ink))
+			drop-shadow(0 var(--px) 0 var(--ink)) drop-shadow(0 calc(var(--px) * -1) 0 var(--ink));
+	}
+
+	.planet-label {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 4px;
+		color: var(--ink);
+	}
+	.planet-label-mine {
+		color: var(--glow-b);
+	}
+
+	/* The first-visit cue: a hand that taps your island, and buttons that bounce. */
+	.cue-hand {
+		position: absolute;
+		left: 50%;
+		top: calc(var(--px) * 6);
+		z-index: 2;
+		translate: -50% 0;
+		pointer-events: none;
+		animation: tap 0.7s steps(1) infinite;
+	}
+	/* The hand at twice the island's pixel size, so it reads from afar. */
+	.hand-canvas {
+		width: calc(var(--px) * 24);
+		height: calc(var(--px) * 30);
+	}
+	@keyframes tap {
+		0%,
+		100% {
+			translate: -50% 0;
+		}
+		50% {
+			translate: -50% calc(var(--px) * 3);
+		}
+	}
+	.cue-bounce {
+		animation: cue-bounce 0.9s steps(1) infinite;
+	}
+	@keyframes cue-bounce {
+		0%,
+		60%,
+		100% {
+			translate: 0 0;
+		}
+		20% {
+			translate: 0 -8px;
+		}
+		40% {
+			translate: 0 -4px;
+		}
+	}
+
+	/* A planet hops when one of its things lands, in any tab. */
+	.bump {
+		animation: bump 0.36s steps(1);
+	}
+	@keyframes bump {
+		0% {
+			translate: 0 calc(var(--px) * -3);
+		}
+		33% {
+			translate: 0 calc(var(--px) * 1);
+		}
+		66% {
+			translate: 0 calc(var(--px) * -1);
+		}
+		100% {
+			translate: 0 0;
+		}
+	}
+
+	/* What is left of a deleted world: its broken outline and drifting pieces of its land. */
+	.crater {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 8px;
+		animation: poof 0.6s steps(4) both;
+	}
+	@keyframes poof {
+		from {
+			clip-path: circle(0% at 50% 40%);
+		}
+		to {
+			clip-path: circle(80% at 50% 40%);
+		}
+	}
+	/* A crater keeps its look when pointed at: only its "×" shows. */
+	.planet.crater .island-canvas {
+		filter: none !important;
+	}
+	.crater-art {
+		width: calc(var(--w) * var(--px));
+		height: calc(var(--h) * var(--px));
+	}
+	.crater-art .island-canvas,
+	.crater-debris {
+		position: absolute;
+		inset: 0;
+	}
+	.crater-debris {
+		animation: drift var(--drift-time) steps(1) infinite;
+		animation-delay: var(--drift-delay);
+	}
+	.crater .crater-clear {
+		position: absolute;
+		top: calc(var(--px) * 18);
+		right: calc(var(--px) * 8);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 28px;
+		height: 28px;
+		margin: 0;
+		min-height: 0;
+		padding: 0;
+		visibility: hidden;
+	}
+	.crater:hover .crater-clear,
+	.crater:focus-visible .crater-clear,
+	.crater:focus-within .crater-clear {
+		visibility: visible;
+	}
+	@media (hover: none) {
+		.crater-clear {
+			visibility: visible;
+		}
+	}
+	.crater-name {
+		color: var(--dim);
+		text-decoration: line-through;
+		text-decoration-thickness: 2px;
+	}
+	.gone-tag {
+		padding: 3px 4px;
+		font-size: 8px;
+		line-height: 1;
+		color: var(--bg);
+		background: var(--dim);
+	}
+	/* Swept away: the pieces scatter off to the side in whole-pixel steps and fade. */
+	.crater.is-swept .crater-debris,
+	.crater.is-swept .crater-ring {
+		animation: swept 0.45s steps(5) forwards;
+	}
+	.crater.is-swept .planet-label,
+	.crater.is-swept .crater-clear {
+		animation: fade 0.45s steps(5) forwards;
+	}
+	@keyframes swept {
+		to {
+			translate: calc(var(--px) * 28) calc(var(--px) * -8);
+			opacity: 0;
+		}
+	}
+	@keyframes fade {
+		to {
+			opacity: 0;
+		}
+	}
+
+	/* Tooltips in the pixel style. They show while their element is pointed at or focused. */
+	.has-tip {
+		position: relative;
+	}
+	.pixel-tip {
+		position: absolute;
+		left: 50%;
+		z-index: 40;
+		translate: -50% 0;
+		visibility: hidden;
+		padding: 5px 7px;
+		font-size: 8px;
+		line-height: 1;
+		white-space: nowrap;
+		color: var(--ink);
+		background: var(--panel);
+		box-shadow:
+			0 -2px 0 0 var(--ink),
+			0 2px 0 0 var(--ink),
+			-2px 0 0 0 var(--ink),
+			2px 0 0 0 var(--ink);
+		pointer-events: none;
+	}
+	.pixel-tip.is-above {
+		bottom: calc(100% + 10px);
+	}
+	.pixel-tip.is-below {
+		top: calc(100% + 10px);
+	}
+	.has-tip:hover .pixel-tip,
+	.has-tip:focus-visible .pixel-tip {
+		visibility: visible;
+	}
+	@media (hover: none) {
+		.pixel-tip {
+			display: none;
+		}
+	}
+	.sound-toggle .pixel-tip {
+		left: auto;
+		right: 0;
+		translate: none;
+	}
+	.planet-subtitle {
+		min-height: 8px;
+	}
+
+	/* The empty slot breathes. It flares while a world is born and greys out when full. */
+	.slot-art {
+		width: calc(var(--w) * var(--px));
+		height: calc(var(--h) * var(--px));
+	}
+	.slot-art .island-canvas {
+		position: absolute;
+		inset: 0;
+	}
+	.slot .slot-bright {
+		opacity: 0;
+		animation: breathe 2.4s steps(1) infinite;
+	}
+	.slot:hover .slot-bright,
+	.slot:focus-visible .slot-bright {
+		opacity: 1;
+		animation: none;
+	}
+	@keyframes breathe {
+		0%,
+		55% {
+			opacity: 0;
+		}
+		60%,
+		95% {
+			opacity: 1;
+		}
+	}
+	.slot.is-born .slot-bright {
+		animation: flare 0.16s steps(1) infinite;
+	}
+	.slot.is-born .slot-art {
+		animation: born 0.8s steps(8) both;
+	}
+	@keyframes flare {
+		50% {
+			opacity: 0;
+		}
+	}
+	@keyframes born {
+		from {
+			translate: 0 0;
+		}
+		50% {
+			translate: 0 calc(var(--px) * -4);
+		}
+		to {
+			translate: 0 calc(var(--px) * -12);
+			opacity: 0;
+		}
+	}
+	.slot.is-full {
+		opacity: 0.45;
+		cursor: default;
+	}
+	.slot-hint {
+		min-height: 8px;
+	}
+
+	/* Seed trails from each world to its copies. Sparks run along them in three steps. */
+	.trails {
+		position: absolute;
+		left: 0;
+		top: 0;
+		width: calc(var(--w) * var(--px));
+		height: calc(var(--h) * var(--px));
+		pointer-events: none;
+	}
+	.trail-layer {
+		position: absolute;
+		inset: 0;
+	}
+	.trail-canvas {
+		width: 100%;
+		height: 100%;
+	}
+	.trail-spark {
+		opacity: 0;
+		animation: spark 0.6s steps(1) infinite;
+		animation-delay: calc(var(--phase) * 0.2s);
+	}
+	@keyframes spark {
+		0% {
+			opacity: 1;
+		}
+		33% {
+			opacity: 0;
+		}
+	}
+
+	/* Planets lift by one art pixel when you point at them. */
+	.planet .drift {
+		transition: none;
+	}
+	.planet:not(:disabled):hover .bump,
+	.planet:focus-visible .bump {
+		translate: 0 calc(var(--px) * -2);
+	}
+	.planet:active .bump {
+		translate: 0 calc(var(--px) * 1);
+	}
+
+	/* WORLD */
+
+	/* Arriving: the island grows from its middle in whole-pixel rings. */
+	.island-stage {
+		animation: arrive 420ms steps(7) both;
+	}
+	@keyframes arrive {
+		from {
+			clip-path: circle(0% at 50% 55%);
+		}
+		to {
+			clip-path: circle(75% at 50% 55%);
+		}
+	}
+	/* The island ducks and springs as it pops a seed. */
+	.island-stage.is-seeding .world-canvas {
+		animation: seed-pop 0.36s steps(1);
+	}
+	@keyframes seed-pop {
+		0% {
+			translate: 0 calc(var(--px) * 2);
+		}
+		33% {
+			translate: 0 calc(var(--px) * -2);
+		}
+		66% {
+			translate: 0 calc(var(--px) * 1);
+		}
+		100% {
+			translate: 0 0;
+		}
+	}
+
+	/* A full galaxy takes no copy. The button stays, dimmed, and says why. */
+	.pixel-button.is-full {
+		opacity: 0.55;
+	}
+
+	/* "Make it yours" is bright and bounces a few times, so a visitor finds it. */
+	.copy-cta {
+		background: var(--glow-a);
+		color: #1d2b53;
+		animation: cue-bounce 0.9s steps(1) 3;
+	}
+
+	.grown-from {
+		color: var(--dim);
+	}
+	.grown-from:hover {
+		color: var(--ink);
+	}
+
+	.world-canvas {
+		width: 100%;
+		height: 100%;
+	}
+	.is-buildable .world-canvas {
+		cursor: pointer;
+		/* A drag paints, and a long press erases, instead of scrolling the page. */
+		touch-action: none;
+		-webkit-user-select: none;
+		user-select: none;
+		-webkit-touch-callout: none;
+	}
+
+	/* A small key on buttons and palette chips. Touch screens hide it. */
+	.key-hint {
+		position: absolute;
+		right: -6px;
+		top: -8px;
+		min-width: 16px;
+		padding: 2px 3px;
+		font-size: 8px;
+		line-height: 1;
+		text-align: center;
+		color: var(--bg);
+		background: var(--dim);
+		pointer-events: none;
+	}
+	.palette-slot.is-selected .key-hint {
+		background: var(--ink);
+	}
+	.slot .key-hint {
+		position: static;
+	}
+	@media (hover: none), (max-width: 640px) {
+		.key-hint {
+			display: none;
+		}
+	}
+	.palette-undo {
+		margin-left: 12px;
+		align-items: center;
+	}
+	.palette-undo:disabled {
+		opacity: 0.4;
+		translate: none;
+	}
+
+	/* The keys sheet. */
+	.help-backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 60;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: 16px;
+		background: color-mix(in srgb, var(--bg) 70%, transparent);
+	}
+	.help-sheet {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+		gap: 20px 28px;
+		max-width: 760px;
+		padding: 20px 24px;
+		font-size: 16px;
+	}
+	.help-title {
+		margin-bottom: 10px;
+		color: var(--dim);
+	}
+	.help-row {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		margin: 8px 0;
+	}
+	.help-keys {
+		display: flex;
+		gap: 4px;
+		min-width: 92px;
+	}
+	.key-cap {
+		padding: 3px 5px;
+		font-size: 8px;
+		color: var(--bg);
+		background: var(--ink);
+	}
+	.help-what {
+		font-size: 8px;
+	}
+
+	.live-square {
+		width: 8px;
+		height: 8px;
+		background: var(--dim);
+	}
+	.live-square.is-live {
+		background: #00e436;
+		animation: blink 1.6s steps(1) infinite;
+	}
+	@keyframes blink {
+		50% {
+			opacity: 0;
+		}
+	}
+
+	.palette-slot {
+		display: flex;
+		width: 64px;
+		height: 64px;
+		align-items: flex-end;
+		justify-content: center;
+		padding-bottom: 8px;
+		margin: 4px;
+		background: var(--panel);
+		box-shadow:
+			0 -4px 0 0 var(--ink),
+			0 4px 0 0 var(--ink),
+			-4px 0 0 0 var(--ink),
+			4px 0 0 0 var(--ink);
+		transition: none;
+	}
+	/* The eraser sits a little apart from the things it removes. */
+	.palette-eraser {
+		margin-left: 12px;
+	}
+	.palette-slot:hover {
+		translate: 0 -4px;
+	}
+	.palette-slot:active {
+		translate: 0 2px;
+	}
+	.palette-slot.is-selected {
+		background: var(--glow-a);
+		translate: 0 -8px;
+		box-shadow:
+			0 -4px 0 0 var(--ink),
+			0 4px 0 0 var(--ink),
+			-4px 0 0 0 var(--ink),
+			4px 0 0 0 var(--ink),
+			0 12px 0 0 var(--dim);
+	}
+	.palette-sprite {
+		width: calc(var(--w) * 3px);
+		height: calc(var(--h) * 3px);
+	}
+	@media (max-width: 480px) {
+		.palette-eraser {
+			margin-left: 4px;
+		}
+		.palette-slot {
+			width: 44px;
+			height: 52px;
+			padding-bottom: 6px;
+		}
+		.palette-sprite {
+			width: calc(var(--w) * 2px);
+			height: calc(var(--h) * 2px);
+		}
+	}
+
+	/* Under the header, clear of the palette and the visitor bar. */
+	.toast {
+		position: fixed;
+		top: 72px;
+		left: 50%;
+		translate: -50% 0;
+		z-index: 50;
+		max-width: calc(100vw - 32px);
+		overflow-wrap: anywhere;
+		padding: 8px 12px;
+		font-family: "Silkscreen", monospace;
+		font-size: 16px;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation: none !important;
+	}
+}
