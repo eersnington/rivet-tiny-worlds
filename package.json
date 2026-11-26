@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "pnpm build && pnpm start:local",
     "build": "vite build --config web/vite.config.ts",
+    "dev:web": "vite dev --config web/vite.config.ts",
     "start": "node server/main.ts",
     "start:local": "node server/local.ts",
     "test": "vitest run",
@@ -21,6 +22,8 @@
   "devDependencies": {
     "@effect/platform-browser": "4.1.5",
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@87a704b",
+    "@effect/ui-devtools": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@87a704b",
+    "@effect/ui-kit": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@87a704b",
     "@effect/vitest": "4.1.5",
     "@tailwindcss/vite": "^4.3.3",
     "@types/node": "^22.18.1",
