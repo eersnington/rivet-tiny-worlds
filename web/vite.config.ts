@@ -7,8 +7,9 @@ const APP_SERVER = "http://127.0.0.1:8132";
 
 export default defineConfig({
 	root: import.meta.dirname,
-	// The devtools plugin starts its MCP server under `vite dev` only.
-	plugins: [tailwindcss(), DevToolsVite.plugin({ dispatch: true })],
+	// The devtools plugin starts its MCP server under `vite dev` only. Each
+	// demo has its own port, so several can run side by side.
+	plugins: [tailwindcss(), DevToolsVite.plugin({ dispatch: true, port: 4782 })],
 	optimizeDeps: {
 		entries: ["src/entry.ts"],
 	},

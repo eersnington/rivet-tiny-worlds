@@ -31,7 +31,7 @@ pnpm dev   # http://localhost:8132
 
 `pnpm test` runs end-to-end tests against a real local engine.
 
-On `localhost`, or with `?devtools` in the URL, the page shows the Effect UI devtools overlay. For agents, run `pnpm dev:web` beside `pnpm dev` (it serves http://localhost:8134 and proxies the API to 8132), and point an agent's MCP client at `http://127.0.0.1:4774/mcp`.
+On `localhost`, or with `?devtools` in the URL, the page shows the Effect UI devtools overlay. For agents, run `pnpm dev:web` beside `pnpm dev` (it serves http://localhost:8134 and proxies the API to 8132), and point an agent's MCP client at `http://127.0.0.1:4782/mcp`.
 
 ## Deploy
 
