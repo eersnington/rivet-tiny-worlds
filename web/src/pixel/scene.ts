@@ -1,4 +1,4 @@
-import { Rect, type Shape } from "foldkit/canvas";
+import { Rect, type Shape } from "@effect/ui/html/Canvas";
 import type { Thing, ThingKind } from "../../../shared/api.ts";
 import { type Bitmap, type Run, toRuns } from "./bitmap.ts";
 import {

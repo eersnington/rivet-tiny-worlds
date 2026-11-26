@@ -2,6 +2,8 @@
  * Pixel icons, drawn as rows of `#`. Each becomes a CSS mask, so an icon takes
  * the text color of its button and fits light and dark themes alike.
  */
+import type { Html } from "@effect/ui/html";
+
 const ICONS = {
 	back: ["..#....", ".##....", "#######", ".##....", "..#...."],
 	lock: [".###.", "#...#", "#...#", "#####", "##.##", "##.##", "#####"],
@@ -76,14 +78,14 @@ const MASKS = Object.fromEntries(
 export const iconStyle = (
 	name: IconName,
 	scale = 3,
-): Record<string, string> => {
+): Html.Style => {
 	const mask = MASKS[name];
 	return {
 		width: `${mask.width * scale}px`,
 		height: `${mask.height * scale}px`,
-		"mask-image": mask.url,
-		"-webkit-mask-image": mask.url,
-		"mask-size": "100% 100%",
-		"-webkit-mask-size": "100% 100%",
+		maskImage: mask.url,
+		webkitMaskImage: mask.url,
+		maskSize: "100% 100%",
+		webkitMaskSize: "100% 100%",
 	};
 };

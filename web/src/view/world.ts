@@ -1,6 +1,5 @@
+import { Canvas, type Html } from "@effect/ui/html";
 import { Option } from "effect";
-import { view as canvasView } from "foldkit/canvas";
-import type { Html, HtmlBuilder } from "foldkit/html";
 import type { Thing } from "../../../shared/api.ts";
 import { Message } from "../message.ts";
 import {
@@ -24,12 +23,13 @@ import { isGalaxyFull } from "../galaxy.ts";
 import { thingOnTile } from "../visit.ts";
 import {
 	focusClass,
-	icon,
-	keyHint,
-	pixelButton,
-	tip,
+	type H,
+	Icon,
+	KeyHint,
+	PixelButton,
+	SoundToggle,
 	shortId,
-	soundToggle,
+	Tip,
 } from "./shared.ts";
 
 const HEADER_H = 64;
@@ -47,11 +47,13 @@ const sceneThings = (
 			drops.find(({ id }) => id === thing.id)?.at ?? Number.NEGATIVE_INFINITY,
 	}));
 
-export const worldView = (
-	model: Model,
-	visit: Visit,
-	h: HtmlBuilder<Message>,
-): Html => {
+/** A pointer on the island, in whole art pixels. */
+const artPoint = ({ x, y }: Html.PointerPayload) => ({
+	x: Math.floor(x),
+	y: Math.floor(y),
+});
+
+export const WorldView = (h: H, model: Model, visit: Visit) => {
 	const info = Option.getOrNull(visit.maybeInfo);
 	const planet = model.galaxy.find(({ id }) => id === visit.worldId);
 	const hue = info?.hue ?? planet?.hue ?? 0;
@@ -105,26 +107,63 @@ export const worldView = (
 	const canCopy = visit.status === "open" && info !== null;
 	const parentId = info?.lineage.at(-1) ?? null;
 
-	return h.keyed("main")(
-		`world-${visit.worldId}`,
-		[
-			h.Id("world"),
-			h.DataAttribute("status", visit.status),
-			h.DataAttribute("role", isOwner ? "owner" : "visitor"),
-			h.DataAttribute("settling", isSettling ? "yes" : "no"),
-			h.DataAttribute("cue", cue === undefined ? "no" : "yes"),
-			h.Class("relative z-10 flex h-dvh flex-col overflow-hidden"),
-		],
-		[
-			h.header(
-				[
-					h.Class(
-						"flex shrink-0 items-center justify-between gap-2 px-3 sm:px-8",
-					),
-					h.Style({ height: `${HEADER_H}px` }),
-				],
-				[
-					pixelButton(h, {
+	const islandCanvas = Canvas.view(h, {
+		width: ART_W,
+		height: ART_H,
+		shapes: islandScene({
+			worldId: land,
+			hue,
+			things,
+			now: model.now,
+			isAnimated: true,
+			hover: canBuild ? (hover ?? undefined) : undefined,
+			cursor,
+			ghost: model.tool === "eraser" ? undefined : model.tool,
+			poofs: visit.poofs,
+			fog: isFogged ? "full" : isPrivate && isOwner ? "wisps" : undefined,
+			crumbleAge:
+				visit.status === "collapsing"
+					? model.now - visit.collapseAt
+					: undefined,
+			cue,
+			seedAge:
+				visit.copyStartedAt === null
+					? undefined
+					: model.now - visit.copyStartedAt,
+		}),
+		// Presses, drags and releases only matter on a world you may build in.
+		// A press captures the pointer, so a drag released off the island still ends.
+		...(canBuild
+			? {
+					onPointerDown: (pointer: Html.PointerPayload) =>
+						Message.PressedIsland({
+							...artPoint(pointer),
+							button: pointer.button,
+							isShift: pointer.shift,
+						}),
+					onPointerMove: (pointer: Html.PointerPayload) =>
+						Message.PointedAtIsland(artPoint(pointer)),
+					onPointerUp: Message.ReleasedPointer(),
+				}
+			: {}),
+	}).class("pixel-canvas world-canvas");
+
+	return h.main
+		.key(`world-${visit.worldId}`)
+		.attrs({
+			id: "world",
+			"data-status": visit.status,
+			"data-role": isOwner ? "owner" : "visitor",
+			"data-settling": isSettling ? "yes" : "no",
+			"data-cue": cue === undefined ? "no" : "yes",
+		})
+		.class("relative z-10 flex h-dvh flex-col overflow-hidden")
+		.children(
+			h.header
+				.class("flex shrink-0 items-center justify-between gap-2 px-3 sm:px-8")
+				.style({ height: `${HEADER_H}px` })
+				.children(
+					PixelButton(h, {
 						id: "back",
 						label: "back",
 						hint: "G",
@@ -132,192 +171,132 @@ export const worldView = (
 						icon: "back",
 						showLabel: "wide",
 					}),
-					h.div(
-						[h.Class("min-w-0 flex-1 text-center")],
-						[
-							h.h1(
-								[h.Class("pixel-font truncate text-[16px] sm:text-[24px]")],
-								[name],
-							),
-							parentId === null
-								? h.p(
-										[
-											h.Class(
-												"pixel-font truncate text-[8px] text-dim sm:text-[16px]",
-											),
-										],
-										[
-											`actor ${shortId(visit.worldId)} · own sqlite${info === null ? "" : ` v${info.schemaVersion}`}`,
-										],
+					h.div.class("min-w-0 flex-1 text-center").children(
+						h.h1
+							.class("pixel-font truncate text-[16px] sm:text-[24px]")
+							.children(name),
+						parentId === null
+							? h.p
+									.class(
+										"pixel-font truncate text-[8px] text-dim sm:text-[16px]",
 									)
-								: h.button(
-										[
-											h.Type("button"),
-											h.Id("grown-from"),
-
-											h.OnClick(Message.ClickedPlanet({ worldId: parentId })),
-											h.Class(
-												`grown-from has-tip relative pixel-font mx-auto flex max-w-full items-center gap-1 text-[8px] text-dim sm:text-[16px] ${focusClass}`,
+									.children(
+										`actor ${shortId(visit.worldId)} · own sqlite${info === null ? "" : ` v${info.schemaVersion}`}`,
+									)
+							: h.button
+									.attrs({ type: "button", id: "grown-from" })
+									.on("click", Message.ClickedPlanet({ worldId: parentId }))
+									.class(
+										"grown-from has-tip relative pixel-font mx-auto flex max-w-full items-center gap-1 text-[8px] text-dim sm:text-[16px]",
+										focusClass,
+									)
+									.children(
+										Tip(
+											h,
+											`actor ${shortId(visit.worldId)} · own sqlite v${info?.schemaVersion ?? ""}`,
+											"below",
+										),
+										Icon(h, "seed", 2),
+										h.span
+											.class("truncate")
+											.children(
+												h.span.class("hidden sm:inline").children("grown "),
+												`from ${(info?.parentName ?? "").toLowerCase()}`,
 											),
-										],
-										[
-											tip(
-												`actor ${shortId(visit.worldId)} · own sqlite v${info?.schemaVersion ?? ""}`,
-												h,
-												"below",
-											),
-											icon("seed", h, 2),
-											h.span(
-												[h.Class("truncate")],
-												[
-													h.span([h.Class("hidden sm:inline")], ["grown "]),
-													`from ${(info?.parentName ?? "").toLowerCase()}`,
-												],
-											),
-										],
 									),
-						],
 					),
-					h.div(
-						[h.Class("flex items-center gap-2")],
-						[
-							pixelButton(h, {
-								id: "share",
-								label: "share",
-								onClick: Message.ClickedShare(),
-								icon: "share",
+					h.div.class("flex items-center gap-2").children(
+						PixelButton(h, {
+							id: "share",
+							label: "share",
+							onClick: Message.ClickedShare(),
+							icon: "share",
+							showLabel: "wide",
+						}),
+						isOwner &&
+							canCopy &&
+							PixelButton(h, {
+								id: "copy",
+								label: isFull ? "full" : "copy",
+								hint: "C",
+								onClick: Message.ClickedCopy(),
+								icon: "seed",
 								showLabel: "wide",
+								isPressed: isSeeding,
+								className: isFull ? "is-full" : isSeeding ? "is-on" : "",
 							}),
-							...(isOwner && canCopy
-								? [
-										pixelButton(h, {
-											id: "copy",
-											label: isFull ? "full" : "copy",
-											hint: "C",
-											onClick: Message.ClickedCopy(),
-											icon: "seed",
-											showLabel: "wide",
-											isPressed: isSeeding,
-											className: isFull ? "is-full" : isSeeding ? "is-on" : "",
-										}),
-									]
-								: []),
-							...(isOwner
-								? [
-										pixelButton(h, {
-											id: "privacy",
-											label: isPrivate ? "private" : "public",
-											hint: "P",
-											onClick: Message.ClickedPrivacy(),
-											icon: isPrivate ? "lock" : "unlock",
-											showLabel: "wide",
-											isPressed: isPrivate,
-											className: isPrivate ? "is-on" : "",
-										}),
-										pixelButton(h, {
-											id: "delete",
-											label: visit.isConfirmingDelete ? "sure?" : "delete",
-											onClick: Message.ClickedDelete(),
-											icon: "trash",
-											showLabel: visit.isConfirmingDelete ? "always" : "wide",
-											className: visit.isConfirmingDelete ? "is-danger" : "",
-										}),
-									]
-								: []),
-							pixelButton(h, {
-								id: "keys-button",
-								label: "keys",
-								onClick: Message.ClickedHelp(),
-								icon: "help",
-								showLabel: "never",
-								className: "hidden sm:flex",
+						isOwner &&
+							PixelButton(h, {
+								id: "privacy",
+								label: isPrivate ? "private" : "public",
+								hint: "P",
+								onClick: Message.ClickedPrivacy(),
+								icon: isPrivate ? "lock" : "unlock",
+								showLabel: "wide",
+								isPressed: isPrivate,
+								className: isPrivate ? "is-on" : "",
 							}),
-							soundToggle(model, h),
-						],
+						isOwner &&
+							PixelButton(h, {
+								id: "delete",
+								label: visit.isConfirmingDelete ? "sure?" : "delete",
+								onClick: Message.ClickedDelete(),
+								icon: "trash",
+								showLabel: visit.isConfirmingDelete ? "always" : "wide",
+								className: visit.isConfirmingDelete ? "is-danger" : "",
+							}),
+						PixelButton(h, {
+							id: "keys-button",
+							label: "keys",
+							onClick: Message.ClickedHelp(),
+							icon: "help",
+							showLabel: "never",
+							className: "hidden sm:flex",
+						}),
+						SoundToggle(h, model),
 					),
-				],
+				),
+
+			h.div.class("flex min-h-0 flex-1 items-center justify-center").children(
+				h.div
+					.class(
+						"island-stage",
+						canBuild && "is-buildable",
+						isSeeding && "is-seeding",
+					)
+					.style({
+						width: `${ART_W * scale}px`,
+						height: `${ART_H * scale}px`,
+						"--px": `${scale}px`,
+					})
+					.children(
+						// The island shows no context menu, so a right press can erase.
+						canBuild
+							? islandCanvas.on("contextmenu", Message.BlockedMenu(), {
+									preventDefault: true,
+								})
+							: islandCanvas,
+					),
 			),
 
-			h.div(
-				[h.Class("flex min-h-0 flex-1 items-center justify-center")],
-				[
-					h.div(
-						[
-							h.Class(
-								`island-stage ${canBuild ? "is-buildable" : ""} ${isSeeding ? "is-seeding" : ""}`,
-							),
-							h.Style({
-								width: `${ART_W * scale}px`,
-								height: `${ART_H * scale}px`,
-								"--px": `${scale}px`,
-							}),
-						],
-						[
-							canvasView(
-								{
-									width: ART_W,
-									height: ART_H,
-									shapes: islandScene({
-										worldId: land,
-										hue,
-										things,
-										now: model.now,
-										isAnimated: true,
-										hover: canBuild ? (hover ?? undefined) : undefined,
-										cursor,
-										ghost: model.tool === "eraser" ? undefined : model.tool,
-										poofs: visit.poofs,
-										fog: isFogged
-											? "full"
-											: isPrivate && isOwner
-												? "wisps"
-												: undefined,
-										crumbleAge:
-											visit.status === "collapsing"
-												? model.now - visit.collapseAt
-												: undefined,
-										cue,
-										seedAge:
-											visit.copyStartedAt === null
-												? undefined
-												: model.now - visit.copyStartedAt,
-									}),
-									className: "pixel-canvas world-canvas",
-								},
-								h,
-							),
-						],
-					),
-				],
-			),
-
-			h.footer(
-				[
-					h.Class("flex shrink-0 items-start justify-center"),
-					h.Style({ height: `${footerHeight(model)}px` }),
-				],
-				[
+			h.footer
+				.class("flex shrink-0 items-start justify-center")
+				.style({ height: `${footerHeight(model)}px` })
+				.children(
 					canBuild
-						? paletteView(
+						? PaletteView(
+								h,
 								model.tool,
 								cue !== undefined,
 								visit.history.length > 0,
-								h,
 							)
-						: visitorBar(model, visit, isFull, h),
-				],
-			),
-		],
-	);
+						: VisitorBar(h, model, visit, isFull),
+				),
+		);
 };
 
 /** On someone else's world: you can watch, go back, or go to your own. */
-const visitorBar = (
-	model: Model,
-	visit: Visit,
-	isFull: boolean,
-	h: HtmlBuilder<Message>,
-) => {
+const VisitorBar = (h: H, model: Model, visit: Visit, isFull: boolean) => {
 	const word =
 		visit.status === "private"
 			? "private"
@@ -325,112 +304,90 @@ const visitorBar = (
 				? "falling"
 				: "watching";
 	const ownWorldId = model.identity.worldId;
-	return h.div(
-		[h.Id("visitor-bar"), h.Class("flex items-center gap-3 pt-4")],
-		[
-			h.span(
-				[
-					h.Id("visiting"),
-					h.Class(
-						"pixel-box pixel-font flex items-center gap-2 px-3 py-2 text-[16px]",
-					),
-				],
-				[
-					icon(visit.status === "private" ? "lock" : "eye", h),
+	return h.div
+		.id("visitor-bar")
+		.class("flex items-center gap-3 pt-4")
+		.children(
+			h.span
+				.id("visiting")
+				.class(
+					"pixel-box pixel-font flex items-center gap-2 px-3 py-2 text-[16px]",
+				)
+				.children(
+					Icon(h, visit.status === "private" ? "lock" : "eye"),
 					word,
-					h.span(
-						[
-							h.AriaHidden(true),
-							h.Class(`live-square ${visit.isLive ? "is-live" : ""}`),
-						],
-						[],
-					),
-				],
-			),
-			...(visit.status === "open" && Option.isSome(visit.maybeInfo)
-				? [
-						pixelButton(h, {
-							id: "copy",
-							label: isFull ? "galaxy full" : "make it yours",
-							onClick: Message.ClickedCopy(),
-							icon: "seed",
-							hint: "C",
-							isPressed: visit.copyStartedAt !== null,
-							className: `whitespace-nowrap ${isFull ? "is-full" : visit.copyStartedAt === null ? "copy-cta" : "is-on"}`,
-						}),
-					]
-				: []),
-			...(ownWorldId !== null && ownWorldId !== visit.worldId
-				? [
-						pixelButton(h, {
-							id: "go-home",
-							label: "mine",
-							onClick: Message.ClickedPlanet({ worldId: ownWorldId }),
-							icon: "home",
-							showLabel: "wide",
-						}),
-					]
-				: []),
-		],
-	);
+					h.span
+						.attr("aria-hidden", "true")
+						.class("live-square", visit.isLive && "is-live"),
+				),
+			visit.status === "open" &&
+				Option.isSome(visit.maybeInfo) &&
+				PixelButton(h, {
+					id: "copy",
+					label: isFull ? "galaxy full" : "make it yours",
+					onClick: Message.ClickedCopy(),
+					icon: "seed",
+					hint: "C",
+					isPressed: visit.copyStartedAt !== null,
+					className: `whitespace-nowrap ${isFull ? "is-full" : visit.copyStartedAt === null ? "copy-cta" : "is-on"}`,
+				}),
+			ownWorldId !== null &&
+				ownWorldId !== visit.worldId &&
+				PixelButton(h, {
+					id: "go-home",
+					label: "mine",
+					onClick: Message.ClickedPlanet({ worldId: ownWorldId }),
+					icon: "home",
+					showLabel: "wide",
+				}),
+		);
 };
 
 /** The things to place, with their keys, then the eraser and undo. */
-const paletteView = (
+const PaletteView = (
+	h: H,
 	selected: Tool,
 	hasCue: boolean,
 	canUndo: boolean,
-	h: HtmlBuilder<Message>,
 ) =>
-	h.nav(
-		[
-			h.Id("palette"),
-			h.AriaLabel("things"),
-			h.Class("flex gap-1 pt-3 sm:gap-3"),
-		],
-		[
-			...TOOLS.map((tool, index) => {
+	h.nav
+		.attrs({ id: "palette", "aria-label": "things" })
+		.class("flex gap-1 pt-3 sm:gap-3")
+		.children(
+			TOOLS.map((tool, index) => {
 				const sprite = spriteScene(tool);
 				const isSelected = tool === selected;
 				const key = `${index + 1}`;
-				return h.button(
-					[
-						h.Type("button"),
-						h.DataAttribute("kind", tool),
-						h.AriaLabel(tool),
-						h.Attribute("aria-keyshortcuts", key),
-						h.AriaPressed(isSelected ? "true" : "false"),
-						h.OnClick(Message.SelectedTool({ tool })),
-						h.Style({ "--w": `${sprite.width}`, "--h": `${sprite.height}` }),
-						h.Class(
-							`palette-slot relative ${tool === "eraser" ? "palette-eraser" : ""} ${isSelected ? "is-selected" : ""} ${hasCue && isSelected ? "cue-bounce" : ""} ${focusClass}`,
-						),
-					],
-					[
-						canvasView(
-							{
-								width: sprite.width,
-								height: sprite.height,
-								shapes: sprite.shapes,
-								className: "pixel-canvas palette-sprite",
-							},
-							h,
-						),
-						keyHint(key, h),
-					],
-				);
+				return h.button
+					.attrs({
+						type: "button",
+						"data-kind": tool,
+						"aria-label": tool,
+						"aria-keyshortcuts": key,
+						"aria-pressed": isSelected ? "true" : "false",
+					})
+					.on("click", Message.SelectedTool({ tool }))
+					.style({ "--w": `${sprite.width}`, "--h": `${sprite.height}` })
+					.class(
+						"palette-slot relative",
+						tool === "eraser" && "palette-eraser",
+						isSelected && "is-selected",
+						hasCue && isSelected && "cue-bounce",
+						focusClass,
+					)
+					.children(
+						Canvas.view(h, {
+							width: sprite.width,
+							height: sprite.height,
+							shapes: sprite.shapes,
+						}).class("pixel-canvas palette-sprite"),
+						KeyHint(h, key),
+					);
 			}),
-			h.button(
-				[
-					h.Type("button"),
-					h.Id("undo"),
-					h.AriaLabel("undo"),
-					h.Attribute("aria-keyshortcuts", "Z"),
-					h.Disabled(!canUndo),
-					h.OnClick(Message.ClickedUndo()),
-					h.Class(`palette-slot palette-undo relative ${focusClass}`),
-				],
-				[icon("undo", h, 4), keyHint("Z", h)],
-			),
-		],
-	);
+			h.button
+				.attrs({ type: "button", id: "undo", "aria-label": "undo", "aria-keyshortcuts": "Z" })
+				.disabled(!canUndo)
+				.on("click", Message.ClickedUndo())
+				.class("palette-slot palette-undo relative", focusClass)
+				.children(Icon(h, "undo", 4), KeyHint(h, "Z")),
+		);

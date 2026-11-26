@@ -1,7 +1,5 @@
+import { UiSchema } from "@effect/ui";
 import { Schema } from "effect";
-import { defineMessageUnion } from "foldkit/message";
-import { UrlRequest } from "foldkit/navigation";
-import { Url } from "foldkit/url";
 import { Thing, WorldInfo } from "../../shared/api.ts";
 import {
 	Galaxy,
@@ -12,6 +10,7 @@ import {
 	Viewport,
 	WorldLook,
 } from "./model.ts";
+import { AppRoute } from "./route.ts";
 
 /** A key that does something somewhere. `update` decides what, from where you are. */
 export const Shortcut = Schema.Literals([
@@ -34,15 +33,11 @@ export const Shortcut = Schema.Literals([
 ]);
 export type Shortcut = typeof Shortcut.Type;
 
-export const Message = defineMessageUnion({
+export const Message = UiSchema.TaggedEnum({
 	// Page
-	ClickedLink: { request: UrlRequest },
-	ChangedUrl: { url: Url },
-	CompletedNavigate: {},
+	ChangedRoute: { route: AppRoute },
 	Resized: { viewport: Viewport },
 	Ticked: { deltaTime: Schema.Number },
-	CompletedSaveIdentity: {},
-	CompletedSaveGalaxy: {},
 	ChangedIdentityInOtherTab: { identity: Identity },
 	ChangedGalaxyInOtherTab: { galaxy: Galaxy },
 	ExpiredToast: {},
@@ -51,11 +46,8 @@ export const Message = defineMessageUnion({
 	// Sound
 	InteractedWithPage: {},
 	AcquiredSpeaker: {},
-	ReleasedSpeaker: {},
 	FailedAcquireSpeaker: { error: Schema.String },
 	ClickedSound: {},
-	CompletedSetMuted: {},
-	CompletedPlayCues: {},
 	MeasuredSoundLevel: { level: Schema.Number },
 
 	// Keys
@@ -111,7 +103,6 @@ export const Message = defineMessageUnion({
 	SucceededLoadWorld: { info: WorldInfo, at: Schema.Number },
 	FoundWorldPrivate: { worldId: Schema.String },
 	FoundWorldGone: { worldId: Schema.String },
-	CompletedWorldChange: {},
 
 	// Live world
 	OpenedWorld: { worldId: Schema.String },

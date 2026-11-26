@@ -1,5 +1,5 @@
-import type { Html, HtmlBuilder } from "foldkit/html";
 import { Message } from "../message.ts";
+import type { H } from "./shared.ts";
 
 /** The keys, grouped by what they do. Each row is keys, then what they do. */
 const SECTIONS: ReadonlyArray<{
@@ -37,41 +37,28 @@ const SECTIONS: ReadonlyArray<{
 	},
 ];
 
-const keyCap = (key: string, h: HtmlBuilder<Message>) =>
-	h.kbd([h.Class("key-cap pixel-font")], [key]);
+const KeyCap = (h: H, key: string) =>
+	h.kbd.class("key-cap pixel-font").children(key);
 
-export const helpSheet = (h: HtmlBuilder<Message>): Html =>
-	h.div(
-		[
-			h.Id("help"),
-			h.Role("dialog"),
-			h.AriaLabel("keys"),
-			h.Class("help-backdrop"),
-			h.OnClick(Message.ClickedHelp()),
-		],
-		[
-			h.div(
-				[h.Class("help-sheet pixel-box pixel-font")],
+export const HelpSheet = (h: H) =>
+	h.div
+		.attrs({ id: "help", role: "dialog", "aria-label": "keys" })
+		.class("help-backdrop")
+		.on("click", Message.ClickedHelp())
+		.children(
+			h.div.class("help-sheet pixel-box pixel-font").children(
 				SECTIONS.map((section) =>
-					h.section(
-						[h.Class("help-section")],
-						[
-							h.h2([h.Class("help-title")], [section.title]),
-							...section.rows.map(([keys, what]) =>
-								h.div(
-									[h.Class("help-row")],
-									[
-										h.span(
-											[h.Class("help-keys")],
-											keys.map((key) => keyCap(key, h)),
-										),
-										h.span([h.Class("help-what")], [what]),
-									],
-								),
+					h.section.class("help-section").children(
+						h.h2.class("help-title").children(section.title),
+						section.rows.map(([keys, what]) =>
+							h.div.class("help-row").children(
+								h.span
+									.class("help-keys")
+									.children(keys.map((key) => KeyCap(h, key))),
+								h.span.class("help-what").children(what),
 							),
-						],
+						),
 					),
 				),
 			),
-		],
-	);
+		);

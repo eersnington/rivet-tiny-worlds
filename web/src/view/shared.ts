@@ -1,7 +1,9 @@
-import type { HtmlBuilder } from "foldkit/html";
+import type { Html } from "@effect/ui/html";
 import { Message } from "../message.ts";
 import type { Model } from "../model.ts";
 import { type IconName, iconStyle } from "../pixel/icons.ts";
+
+export type H = Html.H<Message>;
 
 export const focusClass =
 	"focus-visible:outline-4 focus-visible:outline-offset-4 focus-visible:outline-[#ffec27]";
@@ -18,38 +20,34 @@ export const hash = (text: string, salt: number) => {
 	return ((value >>> 0) % 10000) / 10000;
 };
 
-export const icon = (name: IconName, h: HtmlBuilder<Message>, scale = 3) =>
-	h.span(
-		[
-			h.AriaHidden(true),
-			h.Class("pixel-icon"),
-			h.Style(iconStyle(name, scale)),
-		],
-		[],
-	);
+export const Icon = (h: H, name: IconName, scale = 3) =>
+	h.span
+		.attr("aria-hidden", "true")
+		.class("pixel-icon")
+		.style(iconStyle(name, scale));
 
 /**
  * A tooltip in the pixel style. Put it inside an element with the
  * `has-tip` class: it shows while that element is pointed at or focused.
  * `below` hangs it under the element instead of over it.
  */
-export const tip = (
+export const Tip = (
+	h: H,
 	text: string,
-	h: HtmlBuilder<Message>,
 	place: "above" | "below" = "above",
 ) =>
-	h.span(
-		[h.Role("tooltip"), h.Class(`pixel-tip pixel-font is-${place}`)],
-		[text],
-	);
+	h.span
+		.attr("role", "tooltip")
+		.class(`pixel-tip pixel-font is-${place}`)
+		.children(text);
 
 /** A small key hint on a button, for keyboards. Touch screens hide it. */
-export const keyHint = (key: string, h: HtmlBuilder<Message>) =>
-	h.span([h.AriaHidden(true), h.Class("key-hint pixel-font")], [key]);
+export const KeyHint = (h: H, key: string) =>
+	h.span.attr("aria-hidden", "true").class("key-hint pixel-font").children(key);
 
 /** A pixel button: lifts on hover, sinks when pressed. `hint` shows its key. */
-export const pixelButton = (
-	h: HtmlBuilder<Message>,
+export const PixelButton = (
+	h: H,
 	options: {
 		readonly id: string;
 		readonly label: string;
@@ -61,65 +59,61 @@ export const pixelButton = (
 		readonly isPressed?: boolean;
 	},
 ) =>
-	h.button(
-		[
-			h.Type("button"),
-			h.Id(options.id),
-			h.AriaLabel(options.label),
-			...(options.isPressed === undefined
-				? []
-				: [h.AriaPressed(options.isPressed ? "true" : "false")]),
-			...(options.hint === undefined
-				? []
-				: [h.Attribute("aria-keyshortcuts", options.hint)]),
-			h.OnClick(options.onClick),
-			h.Class(
-				`pixel-button pixel-font relative flex items-center gap-2 text-[16px] ${options.className ?? ""} ${focusClass}`,
-			),
-		],
-		[
-			...(options.icon === undefined ? [] : [icon(options.icon, h)]),
-			...(options.showLabel === "never"
-				? []
-				: [
-						h.span(
-							[h.Class(options.showLabel === "wide" ? "hidden sm:inline" : "")],
-							[options.label],
-						),
-					]),
-			...(options.hint === undefined ? [] : [keyHint(options.hint, h)]),
-		],
-	);
+	h.button
+		.attrs({
+			type: "button",
+			id: options.id,
+			"aria-label": options.label,
+			"aria-pressed":
+				options.isPressed === undefined
+					? undefined
+					: options.isPressed
+						? "true"
+						: "false",
+			"aria-keyshortcuts": options.hint,
+		})
+		.on("click", options.onClick)
+		.class(
+			"pixel-button pixel-font relative flex items-center gap-2 text-[16px]",
+			options.className,
+			focusClass,
+		)
+		.children(
+			options.icon !== undefined && Icon(h, options.icon),
+			options.showLabel !== "never" &&
+				h.span
+					.class(options.showLabel === "wide" && "hidden sm:inline")
+					.children(options.label),
+			options.hint !== undefined && KeyHint(h, options.hint),
+		);
 
 /** The mute switch. Its bars show the level of what is playing. */
-export const soundToggle = (model: Model, h: HtmlBuilder<Message>) =>
-	h.button(
-		[
-			h.Type("button"),
-			h.Id("sound-toggle"),
-			h.AriaLabel(model.isMuted ? "sound off" : "sound on"),
-			h.AriaPressed(model.isMuted ? "false" : "true"),
-			h.DataAttribute("level", `${model.soundLevel}`),
-			h.OnClick(Message.ClickedSound()),
-			h.Class(
-				`pixel-button sound-toggle has-tip relative flex items-center gap-1 ${model.isMuted ? "is-muted" : ""} ${focusClass}`,
-			),
-		],
-		[
-			tip(model.isMuted ? "sound off" : "sound on", h, "below"),
-			icon("speaker", h),
+export const SoundToggle = (h: H, model: Model) =>
+	h.button
+		.attrs({
+			type: "button",
+			id: "sound-toggle",
+			"aria-label": model.isMuted ? "sound off" : "sound on",
+			"aria-pressed": model.isMuted ? "false" : "true",
+			"data-level": `${model.soundLevel}`,
+		})
+		.on("click", Message.ClickedSound())
+		.class(
+			"pixel-button sound-toggle has-tip relative flex items-center gap-1",
+			model.isMuted && "is-muted",
+			focusClass,
+		)
+		.children(
+			Tip(h, model.isMuted ? "sound off" : "sound on", "below"),
+			Icon(h, "speaker"),
 			model.isMuted
-				? icon("muted", h, 2)
-				: h.span(
-						[
-							h.AriaHidden(true),
-							h.Class("sound-bars flex items-center gap-[3px]"),
-						],
-						[
-							h.span([h.Class("bar bar-1")], []),
-							h.span([h.Class("bar bar-2")], []),
-							h.span([h.Class("bar bar-3")], []),
-						],
-					),
-		],
-	);
+				? Icon(h, "muted", 2)
+				: h.span
+						.attr("aria-hidden", "true")
+						.class("sound-bars flex items-center gap-[3px]")
+						.children(
+							h.span.class("bar bar-1"),
+							h.span.class("bar bar-2"),
+							h.span.class("bar bar-3"),
+						),
+		);

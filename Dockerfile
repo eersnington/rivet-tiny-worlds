@@ -6,7 +6,8 @@ WORKDIR /app
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml rivetkit-effect-3.1.2-rc.7.tgz ./
 
-# Builds the Foldkit frontend to web/dist.
+# Builds the Effect UI frontend to web/dist. `@effect/ui` installs from a
+# pkg.pr.new snapshot, so this install needs network access.
 FROM base AS web
 RUN pnpm install --frozen-lockfile
 COPY tsconfig.json ./

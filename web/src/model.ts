@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import { Thing, ThingKind, WorldInfo } from "../../shared/api.ts";
+import { AppRoute } from "./route.ts";
 
 // IDENTITY
 
@@ -142,6 +143,8 @@ export const Viewport = Schema.Struct({
 export type Viewport = typeof Viewport.Type;
 
 export const Model = Schema.Struct({
+	/** The page's route. The Router sends each later one as `ChangedRoute`. */
+	route: AppRoute,
 	identity: Identity,
 	isCreating: Schema.Boolean,
 	galaxy: Galaxy,

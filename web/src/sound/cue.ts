@@ -1,5 +1,5 @@
+import { UiSchema } from "@effect/ui";
 import { Schema } from "effect";
-import { defineTaggedUnion } from "foldkit/schema";
 import type { ThingKind } from "../../../shared/api.ts";
 
 /**
@@ -47,7 +47,7 @@ const STROKE = [0, 2, 4, 5, 7, 5, 4, 2] as const;
  * command plays it. `step` is a note of `SCALE`, `delay` is in seconds from
  * now and `velocity` is from 0 to 1.
  */
-export const Cue = defineTaggedUnion({
+export const Cue = UiSchema.TaggedEnum({
 	/** One plucked note: a thing lands. */
 	Note: { step: Schema.Number, velocity: Schema.Number, delay: Schema.Number },
 	/** A thing leaves: its note, softer, then one step down. */

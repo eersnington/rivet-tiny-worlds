@@ -4,11 +4,10 @@
 
 import { BrowserKeyValueStore } from "@effect/platform-browser";
 import { Client } from "@rivetkit/effect";
-import { Effect, Layer, Schema } from "effect";
-import { FetchHttpClient, type HttpClient } from "effect/http";
-import type { KeyValueStore } from "effect/persistence";
+import { Context, Effect, Layer, Schema } from "effect";
+import { FetchHttpClient, HttpClient } from "effect/http";
 import { World } from "../../shared/api.ts";
-import { makeApiClient } from "../../shared/client.ts";
+import { type ApiClient, makeApiClient } from "../../shared/client.ts";
 
 const ClientConfig = Schema.Struct({
 	endpoint: Schema.String,
@@ -48,21 +47,31 @@ const rivetClientLayer = Layer.unwrap(
 	}).pipe(Effect.orDie),
 );
 
-/** Everything commands and subscriptions use. A config that cannot load crashes the app. */
-export const resources = Layer.mergeAll(
+/** The browser's platform: the engine client, HTTP and `localStorage`. A config that cannot load crashes the app. */
+export const platformLayer = Layer.mergeAll(
 	rivetClientLayer,
 	FetchHttpClient.layer,
 	BrowserKeyValueStore.layerLocalStorage,
 );
 
-export type Services =
-	| Client.Client
-	| HttpClient.HttpClient
-	| KeyValueStore.KeyValueStore;
-
 /** The HTTP API as one user. Without a pass, only `signIn` works. */
-export const apiAs = (pass?: string) =>
-	makeApiClient(pass === undefined ? {} : { pass });
+export class Api extends Context.Service<
+	Api,
+	{ readonly as: (pass?: string) => Effect.Effect<ApiClient> }
+>()("tiny-worlds/Api") {
+	static readonly layer = Layer.effect(
+		Api,
+		Effect.gen(function* () {
+			const http = yield* HttpClient.HttpClient;
+			return Api.of({
+				as: (pass) =>
+					makeApiClient(pass === undefined ? {} : { pass }).pipe(
+						Effect.provideService(HttpClient.HttpClient, http),
+					),
+			});
+		}),
+	);
+}
 
 /** A live connection to one world, as the holder of `pass`. */
 export const connectWorld = (worldId: string, pass: string) =>

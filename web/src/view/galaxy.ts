@@ -1,11 +1,5 @@
-import { Option } from "effect";
-import { view as canvasView, Rect, type Shape } from "foldkit/canvas";
-import {
-	createKeyedLazy,
-	createLazy,
-	type Html,
-	type HtmlBuilder,
-} from "foldkit/html";
+import { Canvas, type Html } from "@effect/ui/html";
+import { Rect, type Shape } from "@effect/ui/html/Canvas";
 import { MAX_WORLDS } from "../../../shared/api.ts";
 import { isGalaxyFull, knownParentOf, ownedWorlds } from "../galaxy.ts";
 import { Message } from "../message.ts";
@@ -17,13 +11,15 @@ import { craterOf, islandScene } from "../pixel/scene.ts";
 import { HAND } from "../pixel/sprites.ts";
 import {
 	focusClass,
+	type H,
 	hash,
-	icon,
-	keyHint,
+	Icon,
+	KeyHint,
+	SoundToggle,
 	shortId,
-	soundToggle,
-	tip,
+	Tip,
 } from "./shared.ts";
+
 
 /**
  * Grid cells for the planets and the empty slot, nearest the middle first.
@@ -145,7 +141,8 @@ const seedTrails = (
  * The trails as pixel canvases: dim dots, and one bright canvas per phase.
  * The phases light up in turn, so sparks run from each world to its copies.
  */
-const trailView = (
+const TrailView = (
+	h: H,
 	dots: ReadonlyArray<{
 		readonly x: number;
 		readonly y: number;
@@ -154,8 +151,7 @@ const trailView = (
 	width: number,
 	height: number,
 	scale: number,
-	h: HtmlBuilder<Message>,
-): Html => {
+) => {
 	const canvasOf = (color: number, only: (index: number) => boolean) =>
 		dots
 			.filter(({ index }) => only(index))
@@ -170,43 +166,30 @@ const trailView = (
 					}),
 			);
 	const layer = (shapes: ReadonlyArray<Shape>, phase: number | null) =>
-		h.span(
-			[
-				h.Class(phase === null ? "trail-layer" : "trail-layer trail-spark"),
-				h.Style(phase === null ? {} : { "--phase": `${phase}` }),
-			],
-			[
-				canvasView(
-					{
-						width,
-						height,
-						shapes,
-						className: "pixel-canvas trail-canvas",
-					},
-					h,
+		h.span
+			.class(phase === null ? "trail-layer" : "trail-layer trail-spark")
+			.style(phase === null ? {} : { "--phase": `${phase}` })
+			.children(
+				Canvas.view(h, { width, height, shapes }).class(
+					"pixel-canvas trail-canvas",
 				),
-			],
-		);
-	return h.div(
-		[
-			h.AriaHidden(true),
-			h.Id("trails"),
-			h.Class("trails"),
-			h.Style({ "--px": `${scale}px`, "--w": `${width}`, "--h": `${height}` }),
-		],
-		[
+			);
+	return h.div
+		.attrs({ "aria-hidden": "true", id: "trails" })
+		.class("trails")
+		.style({ "--px": `${scale}px`, "--w": `${width}`, "--h": `${height}` })
+		.children(
 			layer(
 				canvasOf(LAVENDER, () => true),
 				null,
 			),
-			...Array.from({ length: TRAIL_PHASES }, (_, phase) =>
+			Array.from({ length: TRAIL_PHASES }, (_, phase) =>
 				layer(
 					canvasOf(YELLOW, (index) => index % TRAIL_PHASES === phase),
 					phase,
 				),
 			),
-		],
-	);
+		);
 };
 
 /**
@@ -253,78 +236,63 @@ type SlotState = "open" | "born" | "full";
  * Where a new world grows. It breathes while there is room, flares while a
  * world is being born, and greys out when every slot is taken.
  */
-const slotView = (
+const SlotView = (
+	h: H,
 	state: SlotState,
 	isFirst: boolean,
 	left: number,
 	top: number,
 	scale: number,
-	h: HtmlBuilder<Message>,
-): Html =>
-	h.keyed("button")(
-		"new-world",
-		[
-			h.Type("button"),
-			h.Id("new-world"),
-			h.DataAttribute("state", state),
-			h.AriaLabel(state === "full" ? "galaxy full" : "new world"),
-			h.Attribute("aria-keyshortcuts", "N"),
-			h.Disabled(state === "full"),
-			h.OnClick(Message.ClickedNewWorld()),
-			h.Class(`planet slot absolute is-${state} ${focusClass}`),
-			h.Style({
-				left: `${left}px`,
-				top: `${top}px`,
-				"--px": `${scale}px`,
-				"--w": `${ART_W}`,
-				"--h": `${ART_H}`,
-			}),
-		],
-		[
-			h.span(
-				[h.Class("slot-art relative block")],
-				[
-					canvasView(
-						{ ...DIM_SLOT, className: "pixel-canvas island-canvas" },
-						h,
-					),
-					...(state === "full"
-						? []
-						: [
-								canvasView(
-									{
-										...BRIGHT_SLOT,
-										className: "pixel-canvas island-canvas slot-bright",
-									},
-									h,
-								),
-							]),
-				],
-			),
-			h.span(
-				[h.Class("planet-label pixel-font")],
-				[
-					h.span(
-						[h.Class("relative flex items-center gap-2 text-[16px]")],
-						[
+) =>
+	h.button
+		.key("new-world")
+		.attrs({
+			type: "button",
+			id: "new-world",
+			"data-state": state,
+			"aria-label": state === "full" ? "galaxy full" : "new world",
+			"aria-keyshortcuts": "N",
+		})
+		.disabled(state === "full")
+		.on("click", Message.ClickedNewWorld())
+		.class(`planet slot absolute is-${state}`, focusClass)
+		.style({
+			left: `${left}px`,
+			top: `${top}px`,
+			"--px": `${scale}px`,
+			"--w": `${ART_W}`,
+			"--h": `${ART_H}`,
+		})
+		.children(
+			h.span
+				.class("slot-art relative block")
+				.children(
+					Canvas.view(h, DIM_SLOT).class("pixel-canvas island-canvas"),
+					state !== "full" &&
+						Canvas.view(h, BRIGHT_SLOT).class(
+							"pixel-canvas island-canvas slot-bright",
+						),
+				),
+			h.span
+				.class("planet-label pixel-font")
+				.children(
+					h.span
+						.class("relative flex items-center gap-2 text-[16px]")
+						.children(
 							state === "full" ? "galaxy full" : "new world",
-							...(state === "full" ? [] : [keyHint("N", h)]),
-						],
-					),
-					h.span(
-						[h.Class("slot-hint block text-[8px] text-dim")],
-						[
+							state !== "full" && KeyHint(h, "N"),
+						),
+					h.span
+						.class("slot-hint block text-[8px] text-dim")
+						.children(
 							state === "full"
 								? "delete one to make room"
 								: isFirst
 									? "tap to grow your first world"
 									: "",
-						],
-					),
-				],
-			),
-		],
-	);
+						),
+				),
+		);
 
 const HAND_SCENE = {
 	width: HAND.width,
@@ -340,100 +308,80 @@ const HAND_SCENE = {
  * name stays, struck through, with a "gone" tag. Pointing at it or focusing
  * it shows a "×" that sweeps it away, as do Delete and Backspace.
  */
-const craterView = (
+const CraterView = (
+	h: H,
 	planet: KnownWorld,
 	isSweeping: boolean,
-	style: Record<string, string>,
-	h: HtmlBuilder<Message>,
-): Html => {
+	style: Html.Style,
+) => {
 	const crater = craterOf(landOf(planet.id, planet.lineage), planet.hue);
 	const clear = Message.ClickedClearCrater({ worldId: planet.id });
-	return h.keyed("div")(
-		`crater-${planet.id}`,
-		[
-			h.DataAttribute("planet", planet.id),
-			h.DataAttribute("state", "crater"),
-			h.Role("group"),
-			h.AriaLabel(`${planet.name}, gone. Press Delete to clear it.`),
-			h.Tabindex(0),
-			h.OnKeyDownPreventDefault((key) =>
-				key === "Delete" || key === "Backspace"
-					? Option.some(clear)
-					: Option.none(),
-			),
-			h.Class(
-				`planet crater absolute ${isSweeping ? "is-swept" : ""} ${focusClass}`,
-			),
-			h.Style(style),
-		],
-		[
-			h.span(
-				[h.Class("crater-art relative block")],
-				[
-					canvasView(
-						{
-							width: ART_W,
-							height: ART_H,
-							shapes: crater.ring,
-							className: "pixel-canvas island-canvas crater-ring",
-						},
-						h,
-					),
-					...crater.layers.map((shapes, layer) =>
-						h.span(
-							[
-								h.Class("crater-debris"),
-								h.Style({
-									"--drift-time": `${3 + layer * 1.3 + hash(planet.id, layer) * 1.5}s`,
-									"--drift-delay": `-${hash(planet.id, layer + 10) * 3}s`,
-								}),
-							],
-							[
-								canvasView(
-									{
-										width: ART_W,
-										height: ART_H,
-										shapes,
-										className: "pixel-canvas island-canvas",
-									},
-									h,
-								),
-							],
+	return h.div
+		.key(`crater-${planet.id}`)
+		.attrs({
+			"data-planet": planet.id,
+			"data-state": "crater",
+			role: "group",
+			"aria-label": `${planet.name}, gone. Press Delete to clear it.`,
+			tabindex: "0",
+		})
+		.on(
+			"keydown",
+			({ key }) =>
+				key === "Delete" || key === "Backspace" ? clear : undefined,
+			{ preventDefault: true },
+		)
+		.class("planet crater absolute", isSweeping && "is-swept", focusClass)
+		.style(style)
+		.children(
+			h.span.class("crater-art relative block").children(
+				Canvas.view(h, {
+					width: ART_W,
+					height: ART_H,
+					shapes: crater.ring,
+				}).class("pixel-canvas island-canvas crater-ring"),
+				crater.layers.map((shapes, layer) =>
+					h.span
+						.class("crater-debris")
+						.style({
+							"--drift-time": `${3 + layer * 1.3 + hash(planet.id, layer) * 1.5}s`,
+							"--drift-delay": `-${hash(planet.id, layer + 10) * 3}s`,
+						})
+						.children(
+							Canvas.view(h, { width: ART_W, height: ART_H, shapes }).class(
+								"pixel-canvas island-canvas",
+							),
 						),
-					),
-					h.button(
-						[
-							h.Type("button"),
-							h.AriaLabel(`clear ${planet.name}`),
-							h.Tabindex(-1),
-							h.OnClick(clear),
-							h.Class("crater-clear has-tip pixel-button"),
-						],
-						[icon("cross", h, 2), tip("clear", h, "below")],
-					),
-				],
+				),
+				h.button
+					.attrs({
+						type: "button",
+						"aria-label": `clear ${planet.name}`,
+						tabindex: "-1",
+					})
+					.on("click", clear)
+					.class("crater-clear has-tip pixel-button")
+					.children(Icon(h, "cross", 2), Tip(h, "clear", "below")),
 			),
-			h.span(
-				[h.Class("planet-label pixel-font")],
-				[
-					h.span(
-						[h.Class("flex items-center gap-2 text-[16px]")],
-						[
-							h.span([h.Class("crater-name")], [planet.name.toLowerCase()]),
-							h.span([h.Class("gone-tag")], ["gone"]),
-						],
-					),
-				],
-			),
-		],
-	);
+			h.span
+				.class("planet-label pixel-font")
+				.children(
+					h.span
+						.class("flex items-center gap-2 text-[16px]")
+						.children(
+							h.span.class("crater-name").children(planet.name.toLowerCase()),
+							h.span.class("gone-tag").children("gone"),
+						),
+				),
+		);
 };
 
 /**
- * One planet. Its view is cached, so a render that changes nothing about
- * this planet repaints none of its canvas.
+ * One planet. The galaxy builds it with `h.lazy`, so a render that changes
+ * nothing about this planet repaints none of its canvas.
  */
-const planetView = (
+const PlanetView = (
+	h: H,
 	planet: KnownWorld,
 	preview: Preview | undefined,
 	isOwn: boolean,
@@ -444,8 +392,7 @@ const planetView = (
 	left: number,
 	top: number,
 	scale: number,
-	h: HtmlBuilder<Message>,
-): Html => {
+) => {
 	const style = {
 		left: `${left}px`,
 		top: `${top}px`,
@@ -456,100 +403,78 @@ const planetView = (
 		"--drift-delay": `-${hash(planet.id, 6) * 3}s`,
 	};
 	if (planet.collapsedAt !== null)
-		return craterView(planet, isSweeping, style, h);
+		return CraterView(h, planet, isSweeping, style);
 
 	const isFogged = preview === "private";
 	const things = Array.isArray(preview) ? preview : [];
 	// Only your newest world shows the tapping hand while it is empty.
 	const isEmptyOwn =
 		isOwn && isNewest && Array.isArray(preview) && preview.length === 0;
-	return h.keyed("button")(
-		`planet-${planet.id}`,
-		[
-			h.Type("button"),
-			h.DataAttribute("planet", planet.id),
-			h.DataAttribute("state", isOwn ? "mine" : isFogged ? "private" : "open"),
-			h.AriaLabel(isOwn ? `${planet.name}, yours` : planet.name),
-			h.OnClick(Message.ClickedPlanet({ worldId: planet.id })),
-			h.Class(
-				`planet group has-tip absolute ${isOwn ? "planet-mine" : ""} ${focusClass}`,
-			),
-			h.Style(style),
-		],
-		[
-			...(isEmptyOwn
-				? [
-						h.span(
-							[h.AriaHidden(true), h.Class("cue-hand")],
-							[
-								canvasView(
-									{ ...HAND_SCENE, className: "pixel-canvas hand-canvas" },
-									h,
-								),
-							],
-						),
-					]
-				: []),
-			h.span(
-				[h.Class("drift block")],
-				[
-					// A new thing remounts this span, so the planet bumps.
-					h.keyed("span")(
-						`bump-${things.length}`,
-						[h.Class("bump block")],
-						[
-							canvasView(
-								{
-									width: ART_W,
-									height: ART_H,
-									shapes: islandScene({
-										worldId: landOf(planet.id, planet.lineage),
-										hue: planet.hue,
-										things: isFogged
-											? []
-											: things.map((thing) => ({
-													thing,
-													droppedAt: Number.NEGATIVE_INFINITY,
-												})),
-										now: hash(planet.id, 7) * 20000,
-										isAnimated: false,
-										fog: isFogged ? "full" : undefined,
-									}),
-									className: "pixel-canvas island-canvas",
-								},
-								h,
-							),
-						],
+	return h.button
+		.key(`planet-${planet.id}`)
+		.attrs({
+			type: "button",
+			"data-planet": planet.id,
+			"data-state": isOwn ? "mine" : isFogged ? "private" : "open",
+			"aria-label": isOwn ? `${planet.name}, yours` : planet.name,
+		})
+		.on("click", Message.ClickedPlanet({ worldId: planet.id }))
+		.class(
+			"planet group has-tip absolute",
+			isOwn && "planet-mine",
+			focusClass,
+		)
+		.style(style)
+		.children(
+			isEmptyOwn &&
+				h.span
+					.attr("aria-hidden", "true")
+					.class("cue-hand")
+					.children(
+						Canvas.view(h, HAND_SCENE).class("pixel-canvas hand-canvas"),
 					),
-				],
-			),
-			h.span(
-				[
-					h.Class(
-						`planet-label pixel-font ${isOwn ? "planet-label-mine" : ""}`,
+			h.span.class("drift block").children(
+				// A new thing remounts this span, so the planet bumps.
+				h.span
+					.key(`bump-${things.length}`)
+					.class("bump block")
+					.children(
+						Canvas.view(h, {
+							width: ART_W,
+							height: ART_H,
+							shapes: islandScene({
+								worldId: landOf(planet.id, planet.lineage),
+								hue: planet.hue,
+								things: isFogged
+									? []
+									: things.map((thing) => ({
+											thing,
+											droppedAt: Number.NEGATIVE_INFINITY,
+										})),
+								now: hash(planet.id, 7) * 20000,
+								isAnimated: false,
+								fog: isFogged ? "full" : undefined,
+							}),
+						}).class("pixel-canvas island-canvas"),
 					),
-				],
-				[
-					h.span(
-						[h.Class("flex items-center gap-2 text-[16px]")],
-						[
-							...(planet.lineage.length > 0 ? [icon("seed", h, 2)] : []),
+			),
+			h.span
+				.class("planet-label pixel-font", isOwn && "planet-label-mine")
+				.children(
+					h.span
+						.class("flex items-center gap-2 text-[16px]")
+						.children(
+							planet.lineage.length > 0 && Icon(h, "seed", 2),
 							planet.name.toLowerCase(),
-						],
-					),
-					h.span(
-						[h.Class("planet-subtitle block text-[8px] text-dim")],
-						[isFogged ? "private" : subtitle],
-					),
+						),
+					h.span
+						.class("planet-subtitle block text-[8px] text-dim")
+						.children(isFogged ? "private" : subtitle),
 					// The Rivet detail stays quiet: it shows only while pointed at.
-					tip(`actor ${shortId(planet.id)} · its own sqlite`, h, "below"),
-				],
-			),
-		],
-	);
+					Tip(h, `actor ${shortId(planet.id)} · its own sqlite`, "below"),
+				),
+		);
 };
-
-const lazyPlanet = createKeyedLazy();
 
 /** Where a copy grew from, when that world is in your galaxy. */
 const subtitleOf = (galaxy: ReadonlyArray<KnownWorld>, planet: KnownWorld) => {
@@ -557,29 +482,27 @@ const subtitleOf = (galaxy: ReadonlyArray<KnownWorld>, planet: KnownWorld) => {
 	return parent === undefined ? "" : `from ${parent.name.toLowerCase()}`;
 };
 
-/** The seed trails, cached like the planets, so a render that moves no planet repaints none. */
-const trailsView = (
+/** The seed trails, built with `h.lazy` like the planets, so a render that moves no planet repaints none. */
+const TrailsView = (
+	h: H,
 	galaxy: ReadonlyArray<KnownWorld>,
 	viewportWidth: number,
 	scale: number,
-	h: HtmlBuilder<Message>,
-): Html => {
+) => {
 	const layout = galaxyLayout(galaxy, viewportWidth, scale);
 	const dots = seedTrails(layout.spots, galaxy, scale);
 	return dots.length === 0
-		? h.span([], [])
-		: trailView(
+		? h.span
+		: TrailView(
+				h,
 				dots,
 				Math.ceil(layout.width / scale),
 				Math.ceil(layout.height / scale),
 				scale,
-				h,
 			);
 };
 
-const lazyTrails = createLazy();
-
-export const galaxyView = (model: Model, h: HtmlBuilder<Message>): Html => {
+export const GalaxyView = (h: H, model: Model) => {
 	const scale = model.viewport.width >= 1000 ? 2 : 1;
 	const owned = ownedWorlds(model.galaxy).length;
 	const layout = galaxyLayout(model.galaxy, model.viewport.width, scale);
@@ -588,81 +511,67 @@ export const galaxyView = (model: Model, h: HtmlBuilder<Message>): Html => {
 		: isGalaxyFull(model.galaxy)
 			? "full"
 			: "open";
-	return h.keyed("main")(
-		"galaxy",
-		[h.Id("galaxy"), h.Class("relative z-10 flex min-h-dvh flex-col")],
-		[
-			h.header(
-				[h.Class("flex items-center justify-between gap-3 px-4 py-3 sm:px-8")],
-				[
-					h.span([h.Class("pixel-font text-[16px]")], ["tiny worlds"]),
-					h.div(
-						[h.Class("flex items-center gap-4")],
-						[
-							h.span(
-								[
-									h.Id("count"),
-									h.AriaLabel(`${owned} of ${MAX_WORLDS} worlds are yours`),
-									h.Tabindex(0),
-									h.Class(
-										`has-tip relative pixel-font flex items-center gap-2 text-[16px] text-dim ${focusClass}`,
-									),
-								],
-								[
+	return h.main
+		.key("galaxy")
+		.id("galaxy")
+		.class("relative z-10 flex min-h-dvh flex-col")
+		.children(
+			h.header
+				.class("flex items-center justify-between gap-3 px-4 py-3 sm:px-8")
+				.children(
+					h.span.class("pixel-font text-[16px]").children("tiny worlds"),
+					h.div
+						.class("flex items-center gap-4")
+						.children(
+							h.span
+								.attrs({
+									id: "count",
+									"aria-label": `${owned} of ${MAX_WORLDS} worlds are yours`,
+									tabindex: "0",
+								})
+								.class(
+									"has-tip relative pixel-font flex items-center gap-2 text-[16px] text-dim",
+									focusClass,
+								)
+								.children(
 									`${owned}/${MAX_WORLDS} worlds`,
-									tip(`you can keep ${MAX_WORLDS}`, h, "below"),
-								],
-							),
-							soundToggle(model, h),
-						],
-					),
-				],
-			),
-			h.div(
-				[h.Class("flex flex-1 items-center justify-center pb-24")],
-				[
-					h.div(
-						[
-							h.Class("relative"),
-							h.Style({
-								width: `${layout.width}px`,
-								height: `${layout.height}px`,
-							}),
-						],
-						[
-							lazyTrails(trailsView, [
-								model.galaxy,
-								model.viewport.width,
+									Tip(h, `you can keep ${MAX_WORLDS}`, "below"),
+								),
+							SoundToggle(h, model),
+						),
+				),
+			h.div.class("flex flex-1 items-center justify-center pb-24").children(
+				h.div
+					.class("relative")
+					.style({
+						width: `${layout.width}px`,
+						height: `${layout.height}px`,
+					})
+					.children(
+						h.lazy(TrailsView, model.galaxy, model.viewport.width, scale),
+						layout.spots.map(({ planet, left, top }) =>
+							h.lazy(
+								PlanetView,
+								planet,
+								model.previews[planet.id],
+								planet.isMine,
+								planet.id === model.identity.worldId,
+								model.sweeping.includes(planet.id),
+								subtitleOf(model.galaxy, planet),
+								left,
+								top,
 								scale,
-								h,
-							]) ?? h.span([], []),
-							...layout.spots.map(
-								({ planet, left, top }) =>
-									lazyPlanet(planet.id, planetView, [
-										planet,
-										model.previews[planet.id],
-										planet.isMine,
-										planet.id === model.identity.worldId,
-										model.sweeping.includes(planet.id),
-										subtitleOf(model.galaxy, planet),
-										left,
-										top,
-										scale,
-										h,
-									]) ?? h.span([], []),
 							),
-							slotView(
-								slotState,
-								model.galaxy.length === 0,
-								layout.slot.left,
-								layout.slot.top,
-								scale,
-								h,
-							),
-						],
+						),
+						SlotView(
+							h,
+							slotState,
+							model.galaxy.length === 0,
+							layout.slot.left,
+							layout.slot.top,
+							scale,
+						),
 					),
-				],
 			),
-		],
-	);
+		);
 };

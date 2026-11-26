@@ -1,11 +1,9 @@
-import { Option } from "effect";
-import type { Update } from "foldkit";
-import { UrlRequest } from "foldkit/navigation";
-import { toString as urlToString } from "foldkit/url";
+import type { Command, Component, Router } from "@effect/ui";
+import { type Layer, Option } from "effect";
 import type { Thing, WorldInfo } from "../../shared/api.ts";
-import type { Services } from "./client.ts";
 import {
 	CollapseWorld,
+	type commandsLayer,
 	CopyLink,
 	CopyWorld,
 	CreateWorld,
@@ -14,10 +12,10 @@ import {
 	ExpireToast,
 	FinishCrumble,
 	HoldPress,
-	LoadExternal,
 	LoadPreview,
 	LoadWorld,
-	Navigate,
+	navigate,
+	OpenSpeaker,
 	PlaceThing,
 	PlayCues,
 	SaveGalaxy,
@@ -53,12 +51,7 @@ import {
 } from "./model.ts";
 import { islandOf, type Tile } from "./pixel/island.ts";
 import { thingSpot, tileOfThing } from "./pixel/scene.ts";
-import {
-	galaxyRouter,
-	urlToAppRoute,
-	worldIdOfRoute,
-	worldRouter,
-} from "./route.ts";
+import { galaxyRoute, worldIdOfRoute, worldRoute } from "./route.ts";
 import {
 	Cue,
 	ERASER_PICK,
@@ -67,7 +60,6 @@ import {
 	placeNote,
 	strokeNote,
 } from "./sound/cue.ts";
-import type { SpeakerService } from "./sound/speaker.ts";
 import {
 	newVisit,
 	thingOnTile,
@@ -78,20 +70,28 @@ import {
 	withVisit,
 } from "./visit.ts";
 
-type UpdateReturn = Update.Return<Model, Message, Services | SpeakerService>;
-type Commands = NonNullable<UpdateReturn["commands"]>;
+/** A Command `update` runs: one of `command.ts`, or a navigation. */
+type AppCommand = Command.Command<
+	Message | Component.Noop,
+	Layer.Success<typeof commandsLayer> | Router.Push
+>;
+type Commands = ReadonlyArray<AppCommand>;
+
+/** The next Model, and the Commands to run. `App` turns it into a step. */
+export interface UpdateReturn {
+	readonly model: Model;
+	readonly commands?: Commands;
+}
 
 // HELPERS
 
 /** Sounds to play. A muted page plays none. */
 const cues = (model: Model, list: ReadonlyArray<Cue>): Commands =>
-	model.isMuted || list.length === 0 ? [] : [PlayCues({ cues: list })];
-
-const navigate = (url: string) => Navigate({ url });
+	model.isMuted || list.length === 0 ? [] : [PlayCues.make({ cues: list })];
 
 const toast = (model: Model, text: string): UpdateReturn => ({
 	model: { ...model, maybeToast: Option.some(text) },
-	commands: [ExpireToast()],
+	commands: [ExpireToast.make()],
 });
 
 /** Reads each living world in `worlds`, for its planet. */
@@ -100,17 +100,17 @@ export const previewCommands = (model: Model, worlds: Galaxy): Commands => {
 	if (pass === null) return [];
 	return worlds
 		.filter((world) => world.collapsedAt === null)
-		.map((world) => LoadPreview({ worldId: world.id, pass }));
+		.map((world) => LoadPreview.make({ worldId: world.id, pass }));
 };
 
 export const loadVisit = (model: Model, worldId: string): Commands =>
 	model.identity.pass === null
 		? []
-		: [LoadWorld({ worldId, pass: model.identity.pass })];
+		: [LoadWorld.make({ worldId, pass: model.identity.pass })];
 
 const withGalaxy = (model: Model, galaxy: Galaxy): UpdateReturn => ({
 	model: { ...model, galaxy },
-	commands: galaxy === model.galaxy ? [] : [SaveGalaxy({ galaxy })],
+	commands: galaxy === model.galaxy ? [] : [SaveGalaxy.make({ galaxy })],
 });
 
 const knownWorldOf = (model: Model, info: WorldInfo, seenAt: number) => ({
@@ -143,8 +143,8 @@ const forgetWorld = (
 	return {
 		model: { ...model, identity, galaxy },
 		commands: [
-			SaveGalaxy({ galaxy }),
-			...(identity === model.identity ? [] : [SaveIdentity({ identity })]),
+			SaveGalaxy.make({ galaxy }),
+			...(identity === model.identity ? [] : [SaveIdentity.make({ identity })]),
 		],
 	};
 };
@@ -161,7 +161,7 @@ const startCrumble = (model: Model, worldId: string): UpdateReturn => ({
 		stroke: null,
 		press: null,
 	})),
-	commands: [...cues(model, [Cue.Collapse()]), FinishCrumble({ worldId })],
+	commands: [...cues(model, [Cue.Collapse()]), FinishCrumble.make({ worldId })],
 });
 
 /** The galaxy is on screen. Its planets read their worlds again. */
@@ -218,8 +218,8 @@ const arriveAt = (
 	return {
 		model: arrived.model,
 		commands: [
-			SaveIdentity({ identity }),
-			navigate(worldRouter({ worldId: info.id })),
+			SaveIdentity.make({ identity }),
+			navigate(worldRoute(info.id)),
 			...(arrived.commands ?? []),
 			...cues(model, sound),
 		],
@@ -272,7 +272,7 @@ const placeOn = (
 			pending: [...visit.pending, key],
 		})),
 		commands: [
-			PlaceThing({
+			PlaceThing.make({
 				worldId: building.visit.worldId,
 				pass: building.pass,
 				kind,
@@ -294,7 +294,7 @@ const eraseOn = (
 		: {
 				model,
 				commands: [
-					EraseThing({
+					EraseThing.make({
 						worldId: building.visit.worldId,
 						pass: building.pass,
 						thing,
@@ -317,13 +317,13 @@ const reverse = (
 	via: Via,
 ) =>
 	edit._tag === "Placed"
-		? EraseThing({
+		? EraseThing.make({
 				worldId: building.visit.worldId,
 				pass: building.pass,
 				thing: edit.thing,
 				via,
 			})
-		: PlaceThing({
+		: PlaceThing.make({
 				worldId: building.visit.worldId,
 				pass: building.pass,
 				kind: edit.thing.kind,
@@ -335,7 +335,7 @@ const reverse = (
 /** Sends an edit again. */
 const repeat = (building: Building, edit: Visit["history"][number]) =>
 	edit._tag === "Placed"
-		? PlaceThing({
+		? PlaceThing.make({
 				worldId: building.visit.worldId,
 				pass: building.pass,
 				kind: edit.thing.kind,
@@ -343,7 +343,7 @@ const repeat = (building: Building, edit: Visit["history"][number]) =>
 				y: edit.thing.y,
 				via: "redo",
 			})
-		: EraseThing({
+		: EraseThing.make({
 				worldId: building.visit.worldId,
 				pass: building.pass,
 				thing: edit.thing,
@@ -395,7 +395,7 @@ const cursorTile = (model: Model, visit: Visit): Tile | undefined => {
 
 const goBack = (model: Model): UpdateReturn => ({
 	model,
-	commands: [navigate(galaxyRouter())],
+	commands: [navigate(galaxyRoute)],
 });
 
 const togglePrivacy = (model: Model): UpdateReturn => {
@@ -412,7 +412,7 @@ const togglePrivacy = (model: Model): UpdateReturn => {
 	return {
 		model,
 		commands: [
-			SetPrivacy({ worldId: visit.worldId, pass, isPrivate: !info.isPrivate }),
+			SetPrivacy.make({ worldId: visit.worldId, pass, isPrivate: !info.isPrivate }),
 		],
 	};
 };
@@ -439,7 +439,7 @@ const startCopy = (model: Model): UpdateReturn => {
 			press: null,
 		})),
 		commands: [
-			CopyWorld({ worldId: visit.worldId, pass }),
+			CopyWorld.make({ worldId: visit.worldId, pass }),
 			...cues(model, [Cue.Seed()]),
 		],
 	};
@@ -453,7 +453,7 @@ const startBirth = (model: Model): UpdateReturn => {
 	if (isGalaxyFull(model.galaxy)) return refuseFullGalaxy(model);
 	return {
 		model: { ...model, isCreating: true },
-		commands: [CreateWorld({ pass }), ...cues(model, [Cue.Birth()])],
+		commands: [CreateWorld.make({ pass }), ...cues(model, [Cue.Birth()])],
 	};
 };
 
@@ -536,25 +536,17 @@ const onShortcut = (model: Model, shortcut: Shortcut): UpdateReturn => {
 // UPDATE
 
 export const update = (model: Model, message: Message): UpdateReturn =>
-	Message.match<UpdateReturn>(message, {
+	Message.match(message, {
 		// Page
 
-		ClickedLink: ({ request }) =>
-			UrlRequest.match<UpdateReturn>(request, {
-				Internal: ({ url }) => ({
-					model,
-					commands: [navigate(urlToString(url))],
-				}),
-				External: ({ href }) => ({ model, commands: [LoadExternal({ href })] }),
-			}),
-
-		// The URL says what is on screen. Back and forward move between the galaxy and worlds.
-		ChangedUrl: ({ url }) => {
-			const worldId = worldIdOfRoute(urlToAppRoute(url));
-			return worldId === null ? showGalaxy(model) : showWorld(model, worldId);
+		// The route says what is on screen. Back and forward move between the galaxy and worlds.
+		ChangedRoute: ({ route }) => {
+			const routed = { ...model, route };
+			const worldId = worldIdOfRoute(route);
+			return worldId === null
+				? showGalaxy(routed)
+				: showWorld(routed, worldId);
 		},
-
-		CompletedNavigate: () => ({ model }),
 
 		Resized: ({ viewport }) => ({ model: { ...model, viewport } }),
 
@@ -572,8 +564,6 @@ export const update = (model: Model, message: Message): UpdateReturn =>
 			return { model: { ...withPoofs, now } };
 		},
 
-		CompletedSaveIdentity: () => ({ model }),
-		CompletedSaveGalaxy: () => ({ model }),
 
 		ChangedIdentityInOtherTab: ({ identity }) => ({
 			model: { ...model, identity },
@@ -605,11 +595,11 @@ export const update = (model: Model, message: Message): UpdateReturn =>
 
 		// Sound
 
-		InteractedWithPage: () => ({ model: { ...model, hasInteracted: true } }),
-		AcquiredSpeaker: () => ({ model: { ...model, isSpeakerReady: true } }),
-		ReleasedSpeaker: () => ({
-			model: { ...model, isSpeakerReady: false, soundLevel: 0 },
+		InteractedWithPage: () => ({
+			model: { ...model, hasInteracted: true },
+			commands: model.hasInteracted ? [] : [OpenSpeaker.make()],
 		}),
+		AcquiredSpeaker: () => ({ model: { ...model, isSpeakerReady: true } }),
 		// Sound is optional, so the page works on without it.
 		FailedAcquireSpeaker: () => ({ model }),
 
@@ -618,14 +608,12 @@ export const update = (model: Model, message: Message): UpdateReturn =>
 			return {
 				model: next,
 				commands: [
-					SetMuted({ isMuted: next.isMuted }),
+					SetMuted.make({ isMuted: next.isMuted }),
 					...cues(next, [Cue.Clear()]),
 				],
 			};
 		},
 
-		CompletedSetMuted: () => ({ model }),
-		CompletedPlayCues: () => ({ model }),
 		MeasuredSoundLevel: ({ level }) => ({
 			model: { ...model, soundLevel: level },
 		}),
@@ -653,7 +641,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
 			return {
 				model: next,
 				commands: [
-					SaveIdentity({ identity }),
+					SaveIdentity.make({ identity }),
 					...(visit === null ? [] : loadVisit(next, visit.worldId)),
 				],
 			};
@@ -662,7 +650,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
 		// The server no longer knows this pass. Start over as a new visitor.
 		ExpiredPass: () => ({
 			model: { ...model, identity: NO_IDENTITY, isCreating: false },
-			commands: [SaveIdentity({ identity: NO_IDENTITY }), SignIn()],
+			commands: [SaveIdentity.make({ identity: NO_IDENTITY }), SignIn.make()],
 		}),
 
 		// Galaxy
@@ -676,7 +664,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
 
 		ClickedPlanet: ({ worldId }) => ({
 			model,
-			commands: [navigate(worldRouter({ worldId }))],
+			commands: [navigate(worldRoute(worldId))],
 		}),
 
 		// A thing placed in another tab plays its note here too, softly.
@@ -746,7 +734,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
 			}
 			return {
 				model: { ...model, sweeping: [...model.sweeping, worldId] },
-				commands: [SweepCrater({ worldId }), ...cues(model, [Cue.Sweep()])],
+				commands: [SweepCrater.make({ worldId }), ...cues(model, [Cue.Sweep()])],
 			};
 		},
 
@@ -760,7 +748,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
 					previews,
 					sweeping: model.sweeping.filter((id) => id !== worldId),
 				},
-				commands: [SaveGalaxy({ galaxy })],
+				commands: [SaveGalaxy.make({ galaxy })],
 			};
 		},
 
@@ -774,7 +762,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
 			return {
 				model,
 				commands: [
-					CopyLink({ worldId: visit.worldId }),
+					CopyLink.make({ worldId: visit.worldId }),
 					...cues(model, [Cue.Clear()]),
 				],
 			};
@@ -842,7 +830,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
 				press: isLongPress ? { id: pressId, c: tile.c, r: tile.r } : null,
 			}));
 			if (isLongPress)
-				return { model: started, commands: [HoldPress({ id: pressId })] };
+				return { model: started, commands: [HoldPress.make({ id: pressId })] };
 			return isErasing
 				? eraseOn(started, building, tile)
 				: useToolOn(started, building, tile);
@@ -937,14 +925,14 @@ export const update = (model: Model, message: Message): UpdateReturn =>
 						...current,
 						isConfirmingDelete: true,
 					})),
-					commands: [ExpireDeleteConfirm(), ...cues(model, [Cue.Refuse()])],
+					commands: [ExpireDeleteConfirm.make(), ...cues(model, [Cue.Refuse()])],
 				};
 			}
 			const crumble = startCrumble(model, visit.worldId);
 			return {
 				model: crumble.model,
 				commands: [
-					CollapseWorld({ worldId: visit.worldId, pass }),
+					CollapseWorld.make({ worldId: visit.worldId, pass }),
 					...(crumble.commands ?? []),
 				],
 			};
@@ -971,7 +959,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
 					: forgotten.model,
 				commands: [
 					...(forgotten.commands ?? []),
-					...(isOnScreen ? [navigate(galaxyRouter())] : []),
+					...(isOnScreen ? [navigate(galaxyRoute)] : []),
 				],
 			};
 		},
@@ -1015,7 +1003,7 @@ export const update = (model: Model, message: Message): UpdateReturn =>
 					...next,
 					previews: { ...next.previews, [info.id]: info.things },
 				},
-				commands: [SaveGalaxy({ galaxy }), ...cues(model, notes)],
+				commands: [SaveGalaxy.make({ galaxy }), ...cues(model, notes)],
 			};
 		},
 
@@ -1040,7 +1028,6 @@ export const update = (model: Model, message: Message): UpdateReturn =>
 			return startCrumble(model, worldId);
 		},
 
-		CompletedWorldChange: () => ({ model }),
 
 		// Live world
 

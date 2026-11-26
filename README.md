@@ -2,7 +2,7 @@
 
 ![Making a world, building on it with the keyboard, and a second browser copying it](media/demo.gif)
 
-Grow tiny pixel islands, share them by link, and copy anyone's. Every island is its own Rivet Actor with its own SQLite database, written with `@rivetkit/effect` and a [Foldkit](https://foldkit.dev) frontend.
+Grow tiny pixel islands, share them by link, and copy anyone's. Every island is its own Rivet Actor with its own SQLite database, written with `@rivetkit/effect` and an [Effect UI](https://ui.effect.website) frontend.
 
 ## What it shows
 
@@ -40,10 +40,12 @@ The `Dockerfile` builds a runner image for Rivet Cloud. Set `PUBLIC_RIVET_ENDPOI
 ```
 shared/        contracts: World actor and HttpApi
 server/        World and Owner actors, HTTP API, passes
-web/src/       Foldkit app: model, update, commands, subscriptions, views
+web/src/       Effect UI app: model, update, commands, subscriptions, views
 web/src/pixel/ palette, sprites, island generator
 web/src/sound/ one instrument in C major pentatonic (Tone.js)
 test/          end-to-end tests
 ```
 
 `rivetkit-effect-3.1.2-rc.7.tgz` is a prerelease of `@rivetkit/effect` with the fork API.
+
+`@effect/ui` is in public preview and not on npm yet. `package.json` pins a [pkg.pr.new](https://pkg.pr.new/~/Effect-TS/ui) snapshot of one commit (`87a704b`), so `pnpm install` needs network access.

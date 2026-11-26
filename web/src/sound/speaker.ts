@@ -3,16 +3,16 @@
  * It has three voices, a soft marimba pluck, an airy pad and a breath of
  * air, which share one reverb and a master limiter. Every note is from the
  * one scale in `cue.ts`. Browsers start audio only after a press or a key,
- * so the `Speaker` resource exists only after the first one.
+ * so the `Speaker` service builds its voices only when `open` runs after the
+ * first one, and its Layer disposes them when the app unmounts.
  */
-import { Effect } from "effect";
-import { ManagedResource } from "foldkit";
+import { Context, Effect, Layer, Option } from "effect";
 import * as Tone from "tone";
 import { CRUMBLE_MS } from "../pixel/scene.ts";
 import { Cue, SCALE } from "./cue.ts";
 
 /** The voices of the app and the nodes they play through. */
-export interface Speaker {
+interface Voices {
 	readonly pluck: Tone.PolySynth<Tone.FMSynth>;
 	readonly pad: Tone.PolySynth<Tone.Synth>;
 	readonly reverb: Tone.Reverb;
@@ -23,9 +23,6 @@ export interface Speaker {
 	readonly lastNote: { at: number };
 }
 
-export const Speaker = ManagedResource.tag<Speaker>()("Speaker");
-export type SpeakerService = ManagedResource.ServiceOf<typeof Speaker>;
-
 /** Plucked notes are at least this far apart, in seconds. */
 const NOTE_GAP = 0.06;
 
@@ -35,7 +32,7 @@ const MAX_NOTE_LAG = 0.3;
 /** Up to this much is added to each note's time, so fast notes sound played, not machined. */
 const HUMAN_TIME = 0.012;
 
-const buildVoices = (): Speaker => {
+const buildVoices = (): Voices => {
 	const limiter = new Tone.Limiter(-3).toDestination();
 	const master = new Tone.Volume(-6).connect(limiter);
 	const meter = new Tone.Meter({ normalRange: true, smoothing: 0.5 });
@@ -82,28 +79,9 @@ const buildVoices = (): Speaker => {
 	};
 };
 
-/**
- * Starts audio and builds the voices. It runs after the first press or key.
- * A muted page sends no cues, so the speaker can open unmuted.
- */
-export const openSpeaker = Effect.promise(() => Tone.start()).pipe(
-	Effect.andThen(Effect.sync(buildVoices)),
-);
-
-export const closeSpeaker = (speaker: Speaker) =>
-	Effect.sync(() => {
-		for (const node of speaker.nodes) node.dispose();
-	});
-
-/** Mutes or unmutes everything, including sounds already scheduled. */
-export const muteSpeaker = (isMuted: boolean) =>
-	Effect.sync(() => {
-		Tone.getDestination().mute = isMuted;
-	});
-
 /** The level of what is playing now, as 0 to 3 bars of the speaker icon. */
-export const levelOf = (speaker: Speaker) => {
-	const level = speaker.meter.getValue();
+const levelOf = (voices: Voices) => {
+	const level = voices.meter.getValue();
 	const value = Array.isArray(level) ? (level[0] ?? 0) : level;
 	if (value > 0.06) return 3;
 	if (value > 0.02) return 2;
@@ -122,7 +100,7 @@ const scaleNote = (step: number) =>
  * humanized. A note that would land too late is dropped.
  */
 const pluckNote = (
-	speaker: Speaker,
+	speaker: Voices,
 	step: number,
 	time: number,
 	velocity: number,
@@ -143,7 +121,7 @@ const pluckNote = (
 
 /** Notes of the pad, held together for `duration` seconds. */
 const padChord = (
-	speaker: Speaker,
+	speaker: Voices,
 	notes: ReadonlyArray<string>,
 	time: number,
 	duration: number,
@@ -156,7 +134,7 @@ const padChord = (
  * nodes, so breaths can overlap, and they are freed when it stops.
  */
 const air = (
-	speaker: Speaker,
+	speaker: Voices,
 	time: number,
 	options: {
 		readonly attack: number;
@@ -189,7 +167,7 @@ const air = (
 	envelope.triggerAttack(time, options.gain);
 };
 
-const play = (speaker: Speaker, cue: Cue, time: number) =>
+const play = (speaker: Voices, cue: Cue, time: number) =>
 	Cue.match(cue, {
 		Note: ({ step, velocity }) => pluckNote(speaker, step, time, velocity),
 
@@ -314,14 +292,66 @@ const play = (speaker: Speaker, cue: Cue, time: number) =>
  * Plays cues, each at its delay from now. A sound never breaks the app: Tone
  * refuses some overlapping schedules, and losing one note is fine.
  */
-export const playCues = (speaker: Speaker, cues: ReadonlyArray<Cue>) =>
-	Effect.sync(() => {
-		const now = Tone.now();
-		for (const cue of cues) {
-			try {
-				play(speaker, cue, now + (cue._tag === "Note" ? cue.delay : 0));
-			} catch {
-				// Dropped with its note, as above.
-			}
+const playCues = (voices: Voices, cues: ReadonlyArray<Cue>) => {
+	const now = Tone.now();
+	for (const cue of cues) {
+		try {
+			play(voices, cue, now + (cue._tag === "Note" ? cue.delay : 0));
+		} catch {
+			// Dropped with its note, as above.
 		}
-	});
+	}
+};
+
+/**
+ * The app's one instrument. Until `open` runs, it plays nothing and its
+ * level is 0, since the browser has not let the page start audio yet.
+ */
+export class Speaker extends Context.Service<
+	Speaker,
+	{
+		/** Starts audio and builds the voices. Opening twice keeps the first voices. */
+		readonly open: Effect.Effect<void, unknown>;
+		/** Plays cues while the speaker is open, and does nothing while it is not. */
+		readonly play: (cues: ReadonlyArray<Cue>) => Effect.Effect<void>;
+		/** Mutes or unmutes everything, including sounds already scheduled. */
+		readonly mute: (isMuted: boolean) => Effect.Effect<void>;
+		/** How loud the speaker is now, from 0 to 3 bars. */
+		readonly level: Effect.Effect<number>;
+	}
+>()("tiny-worlds/Speaker") {
+	/** The voices live as long as the Layer, and are disposed with it. */
+	static readonly layer = Layer.effect(
+		Speaker,
+		Effect.gen(function* () {
+			let voices = Option.none<Voices>();
+			const whenOpen = (use: (open: Voices) => void) =>
+				Effect.sync(() => {
+					if (Option.isSome(voices)) use(voices.value);
+				});
+			yield* Effect.addFinalizer(() =>
+				whenOpen((open) => {
+					for (const node of open.nodes) node.dispose();
+					voices = Option.none();
+				}),
+			);
+			return Speaker.of({
+				open: Effect.promise(() => Tone.start()).pipe(
+					Effect.andThen(
+						Effect.sync(() => {
+							if (Option.isNone(voices)) voices = Option.some(buildVoices());
+						}),
+					),
+				),
+				play: (cues) => whenOpen((open) => playCues(open, cues)),
+				mute: (isMuted) =>
+					Effect.sync(() => {
+						Tone.getDestination().mute = isMuted;
+					}),
+				level: Effect.sync(() =>
+					Option.match(voices, { onNone: () => 0, onSome: levelOf }),
+				),
+			});
+		}),
+	);
+}

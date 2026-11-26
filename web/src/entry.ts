@@ -1,35 +1,17 @@
-import { Runtime } from "foldkit";
-import {
-	Flags,
-	flags,
-	init,
-	Message,
-	Model,
-	managedResources,
-	resources,
-	subscriptions,
-	update,
-	view,
-} from "./main.ts";
+import { BrowserHost, BrowserRouter } from "@effect/ui/html";
+import { Effect, Layer } from "effect";
+import { platformLayer } from "./client.ts";
+import { App, appProps } from "./main.ts";
+import { AppRoute } from "./route.ts";
 
-const application = Runtime.makeApplication({
-	Model,
-	Flags,
-	init,
-	update,
-	view,
-	subscriptions,
-	resources,
-	managedResources,
-	container: document.getElementById("root"),
-	routing: {
-		onUrlRequest: (request) => Message.ClickedLink({ request }),
-		onUrlChange: (url) => Message.ChangedUrl({ url }),
-	},
-	devTools: {
-		Message,
-		excludeFromHistory: ["Ticked", "MeasuredSoundLevel", "PointedAtIsland"],
-	},
-});
+// The entry provides only the platform: the Router, the engine client, HTTP
+// and `localStorage`. The app provides its own Commands and speaker.
+const Main = BrowserHost.mount(
+	App,
+	appProps,
+	document.getElementById("root") as HTMLElement,
+).pipe(
+	Layer.provide([BrowserRouter.layer({ routes: AppRoute }), platformLayer]),
+);
 
-Runtime.run(application, { flags });
+Layer.launch(Main).pipe(Effect.runFork);

@@ -1,8 +1,8 @@
-import { Clock, Effect, Option, Schema } from "effect";
-import { Command } from "foldkit";
-import { load, pushUrl } from "foldkit/navigation";
+import { Command, Component, Router } from "@effect/ui";
+import { Clock, Effect, Layer, Option, Schema } from "effect";
+import { KeyValueStore } from "effect/persistence";
 import { Thing, ThingKind } from "../../shared/api.ts";
-import { apiAs } from "./client.ts";
+import { Api } from "./client.ts";
 import {
 	BIRTH_MS,
 	CLIPBOARD_TIMEOUT,
@@ -16,225 +16,272 @@ import {
 import { Message } from "./message.ts";
 import { Galaxy, Identity, Via } from "./model.ts";
 import { CRUMBLE_MS } from "./pixel/scene.ts";
-import { worldRouter } from "./route.ts";
+import { AppRoute, worldPath } from "./route.ts";
 import { Cue } from "./sound/cue.ts";
-import { muteSpeaker, playCues, Speaker } from "./sound/speaker.ts";
+import { Speaker } from "./sound/speaker.ts";
 import { writeGalaxy, writeIdentity, writeIsMuted } from "./storage.ts";
 
 const failed = (error: { readonly message: string; readonly _tag: string }) =>
 	Effect.succeed(Message.Failed({ error: error.message || error._tag }));
 
+/** A result that is either a message or nothing to report. */
+const MessageOrNoop = Schema.Union([Message, Component.Noop]);
+
 // PAGE
 
-export const Navigate = Command.define("Navigate", {
-	args: { url: Schema.String },
-	messages: [Message.CompletedNavigate],
-	execute: ({ url }) =>
-		pushUrl(url).pipe(Effect.as(Message.CompletedNavigate())),
-});
+/** Moves to a route. The new route comes back through the Router subscription. */
+export const navigate = (route: AppRoute) =>
+	Router.push(AppRoute, route).pipe(Command.asNoop);
 
-export const LoadExternal = Command.define("LoadExternal", {
-	args: { href: Schema.String },
-	messages: [Message.CompletedNavigate],
-	execute: ({ href }) =>
-		load(href).pipe(Effect.as(Message.CompletedNavigate())),
-});
-
-export const SaveIdentity = Command.define("SaveIdentity", {
-	args: { identity: Identity },
-	messages: [Message.CompletedSaveIdentity],
-	execute: ({ identity }) =>
-		writeIdentity(identity).pipe(Effect.as(Message.CompletedSaveIdentity())),
-});
+export class SaveIdentity extends Command.Service<SaveIdentity>()(
+	"SaveIdentity",
+	{ args: { identity: Identity }, success: Component.Noop },
+) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const store = yield* KeyValueStore.KeyValueStore;
+			return ({ identity }) =>
+				writeIdentity(identity).pipe(
+					Effect.provideService(KeyValueStore.KeyValueStore, store),
+					Effect.as(Component.noop),
+				);
+		}),
+	);
+}
 
 /** Saves your galaxy. Other tabs hear of it through their `storage` event. */
-export const SaveGalaxy = Command.define("SaveGalaxy", {
+export class SaveGalaxy extends Command.Service<SaveGalaxy>()("SaveGalaxy", {
 	args: { galaxy: Galaxy },
-	messages: [Message.CompletedSaveGalaxy],
-	execute: ({ galaxy }) =>
-		writeGalaxy(galaxy).pipe(Effect.as(Message.CompletedSaveGalaxy())),
-});
+	success: Component.Noop,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const store = yield* KeyValueStore.KeyValueStore;
+			return ({ galaxy }) =>
+				writeGalaxy(galaxy).pipe(
+					Effect.provideService(KeyValueStore.KeyValueStore, store),
+					Effect.as(Component.noop),
+				);
+		}),
+	);
+}
 
-export const ExpireToast = Command.define("ExpireToast", {
-	messages: [Message.ExpiredToast],
-	execute: Effect.sleep(TOAST_DELAY).pipe(Effect.as(Message.ExpiredToast())),
-});
+export const ExpireToast = Command.make("ExpireToast", { args: {} }, () =>
+	Effect.sleep(TOAST_DELAY).pipe(Effect.as(Message.ExpiredToast())),
+);
 
 // SOUND
 
-/** Plays cues while the speaker is open, and does nothing while it is not. */
-export const PlayCues = Command.define("PlayCues", {
-	args: { cues: Schema.Array(Cue) },
-	messages: [Message.CompletedPlayCues],
-	execute: ({ cues }) =>
-		Speaker.get.pipe(
-			Effect.flatMap((speaker) => playCues(speaker, cues)),
-			Effect.catchTag("ResourceNotAvailable", () => Effect.void),
-			Effect.as(Message.CompletedPlayCues()),
+/** Starts audio. The browser allows it only after the page had a press or a key. */
+export class OpenSpeaker extends Command.Service<OpenSpeaker>()(
+	"OpenSpeaker",
+	{ args: {}, success: Message },
+) {
+	static readonly layer = this.toLayer(
+		Speaker.useSync((speaker) => () =>
+			speaker.open.pipe(
+				Effect.match({
+					onSuccess: () => Message.AcquiredSpeaker(),
+					onFailure: (error) =>
+						Message.FailedAcquireSpeaker({ error: String(error) }),
+				}),
+			),
 		),
-});
+	);
+}
+
+/** Plays cues while the speaker is open, and does nothing while it is not. */
+export class PlayCues extends Command.Service<PlayCues>()("PlayCues", {
+	args: { cues: Schema.Array(Cue) },
+	success: Component.Noop,
+}) {
+	static readonly layer = this.toLayer(
+		Speaker.useSync((speaker) => ({ cues }) =>
+			speaker.play(cues).pipe(Effect.as(Component.noop)),
+		),
+	);
+}
 
 /** Saves the mute switch and mutes the speaker, also the sounds it has scheduled. */
-export const SetMuted = Command.define("SetMuted", {
+export class SetMuted extends Command.Service<SetMuted>()("SetMuted", {
 	args: { isMuted: Schema.Boolean },
-	messages: [Message.CompletedSetMuted],
-	execute: ({ isMuted }) =>
-		Effect.all([writeIsMuted(isMuted), muteSpeaker(isMuted)]).pipe(
-			Effect.as(Message.CompletedSetMuted()),
-		),
-});
+	success: Component.Noop,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const store = yield* KeyValueStore.KeyValueStore;
+			const speaker = yield* Speaker;
+			return ({ isMuted }) =>
+				Effect.all([
+					writeIsMuted(isMuted).pipe(
+						Effect.provideService(KeyValueStore.KeyValueStore, store),
+					),
+					speaker.mute(isMuted),
+				]).pipe(Effect.as(Component.noop));
+		}),
+	);
+}
 
 // IDENTITY
 
 /** Makes a new visitor. The server stands in for an auth provider. */
-export const SignIn = Command.define("SignIn", {
-	messages: [Message.SucceededSignIn, Message.Failed],
-	execute: apiAs().pipe(
-		Effect.flatMap((api) => api.session.signIn()),
-		Effect.map(({ user, pass }) => Message.SucceededSignIn({ user, pass })),
-		Effect.catch(failed),
-	),
-});
+export class SignIn extends Command.Service<SignIn>()("SignIn", {
+	args: {},
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Api.useSync((api) => () =>
+			api.as().pipe(
+				Effect.flatMap((client) => client.session.signIn()),
+				Effect.map(({ user, pass }) => Message.SucceededSignIn({ user, pass })),
+				Effect.catch(failed),
+			),
+		),
+	);
+}
 
 // GALAXY
 
 /** Makes a new world. It takes at least the birth's length, so the view follows the birth and not the network. */
-export const CreateWorld = Command.define("CreateWorld", {
-	args: { pass: Schema.String },
-	messages: [
-		Message.SucceededCreateWorld,
-		Message.RefusedFullGalaxy,
-		Message.ExpiredPass,
-		Message.Failed,
-	],
-	execute: ({ pass }) =>
-		apiAs(pass).pipe(
-			Effect.flatMap((api) => api.worlds.create()),
-			Effect.flatMap((info) =>
-				Clock.currentTimeMillis.pipe(
-					Effect.map((at) => Message.SucceededCreateWorld({ info, at })),
+export class CreateWorld extends Command.Service<CreateWorld>()(
+	"CreateWorld",
+	{ args: { pass: Schema.String }, success: Message },
+) {
+	static readonly layer = this.toLayer(
+		Api.useSync((api) => ({ pass }) =>
+			api.as(pass).pipe(
+				Effect.flatMap((client) => client.worlds.create()),
+				Effect.flatMap((info) =>
+					Clock.currentTimeMillis.pipe(
+						Effect.map((at) => Message.SucceededCreateWorld({ info, at })),
+					),
 				),
-			),
-			Effect.catchTags({
-				GalaxyIsFull: () => Effect.succeed(Message.RefusedFullGalaxy()),
-				NotSignedIn: () => Effect.succeed(Message.ExpiredPass()),
-			}),
-			Effect.catch(failed),
-			Effect.zipWith(Effect.sleep(BIRTH_MS), (message) => message, {
-				concurrent: true,
-			}),
-		),
-});
-
-/** Reads a world for its planet. A planet that cannot load keeps what it showed. */
-export const LoadPreview = Command.define("LoadPreview", {
-	args: { worldId: Schema.String, pass: Schema.String },
-	messages: [
-		Message.SucceededLoadPreview,
-		Message.MissedPreview,
-		Message.FailedLoadPreview,
-	],
-	execute: ({ worldId, pass }) =>
-		apiAs(pass).pipe(
-			Effect.flatMap((api) => api.worlds.get({ params: { worldId } })),
-			Effect.map((info) =>
-				Message.SucceededLoadPreview({
-					worldId,
-					preview: info.things,
-					maybeLook: Option.some({ name: info.name, hue: info.hue }),
+				Effect.catchTags({
+					GalaxyIsFull: () => Effect.succeed(Message.RefusedFullGalaxy()),
+					NotSignedIn: () => Effect.succeed(Message.ExpiredPass()),
+				}),
+				Effect.catch(failed),
+				Effect.zipWith(Effect.sleep(BIRTH_MS), (message) => message, {
+					concurrent: true,
 				}),
 			),
-			Effect.catchTags({
-				WorldIsPrivate: () =>
-					Effect.succeed(
-						Message.SucceededLoadPreview({
-							worldId,
-							preview: "private",
-							maybeLook: Option.none(),
-						}),
-					),
-				WorldNotFound: () =>
-					Clock.currentTimeMillis.pipe(
-						Effect.map((at) => Message.MissedPreview({ worldId, at })),
-					),
-			}),
-			Effect.catch(() => Effect.succeed(Message.FailedLoadPreview())),
 		),
-});
+	);
+}
+
+/** Reads a world for its planet. A planet that cannot load keeps what it showed. */
+export class LoadPreview extends Command.Service<LoadPreview>()(
+	"LoadPreview",
+	{
+		args: { worldId: Schema.String, pass: Schema.String },
+		success: Message,
+	},
+) {
+	static readonly layer = this.toLayer(
+		Api.useSync((api) => ({ worldId, pass }) =>
+			api.as(pass).pipe(
+				Effect.flatMap((client) =>
+					client.worlds.get({ params: { worldId } }),
+				),
+				Effect.map((info) =>
+					Message.SucceededLoadPreview({
+						worldId,
+						preview: info.things,
+						maybeLook: Option.some({ name: info.name, hue: info.hue }),
+					}),
+				),
+				Effect.catchTags({
+					WorldIsPrivate: () =>
+						Effect.succeed(
+							Message.SucceededLoadPreview({
+								worldId,
+								preview: "private",
+								maybeLook: Option.none(),
+							}),
+						),
+					WorldNotFound: () =>
+						Clock.currentTimeMillis.pipe(
+							Effect.map((at) => Message.MissedPreview({ worldId, at })),
+						),
+				}),
+				Effect.catch(() => Effect.succeed(Message.FailedLoadPreview())),
+			),
+		),
+	);
+}
 
 // WORLD
 
-export const LoadWorld = Command.define("LoadWorld", {
+export class LoadWorld extends Command.Service<LoadWorld>()("LoadWorld", {
 	args: { worldId: Schema.String, pass: Schema.String },
-	messages: [
-		Message.SucceededLoadWorld,
-		Message.FoundWorldPrivate,
-		Message.FoundWorldGone,
-		Message.ExpiredPass,
-		Message.Failed,
-	],
-	execute: ({ worldId, pass }) =>
-		apiAs(pass).pipe(
-			Effect.flatMap((api) => api.worlds.get({ params: { worldId } })),
-			Effect.flatMap((info) =>
-				Clock.currentTimeMillis.pipe(
-					Effect.map((at) => Message.SucceededLoadWorld({ info, at })),
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Api.useSync((api) => ({ worldId, pass }) =>
+			api.as(pass).pipe(
+				Effect.flatMap((client) =>
+					client.worlds.get({ params: { worldId } }),
 				),
+				Effect.flatMap((info) =>
+					Clock.currentTimeMillis.pipe(
+						Effect.map((at) => Message.SucceededLoadWorld({ info, at })),
+					),
+				),
+				Effect.catchTags({
+					WorldIsPrivate: () =>
+						Effect.succeed(Message.FoundWorldPrivate({ worldId })),
+					WorldNotFound: () =>
+						Effect.succeed(Message.FoundWorldGone({ worldId })),
+					NotSignedIn: () => Effect.succeed(Message.ExpiredPass()),
+				}),
+				Effect.catch(failed),
 			),
-			Effect.catchTags({
-				WorldIsPrivate: () =>
-					Effect.succeed(Message.FoundWorldPrivate({ worldId })),
-				WorldNotFound: () =>
-					Effect.succeed(Message.FoundWorldGone({ worldId })),
-				NotSignedIn: () => Effect.succeed(Message.ExpiredPass()),
-			}),
-			Effect.catch(failed),
 		),
-});
+	);
+}
 
 /**
  * Copies a world into a new one of your own. It takes at least the seed's
  * flight, so the view follows the seed and not the network. A world that
  * went private fogs over, and one that is gone crumbles.
  */
-export const CopyWorld = Command.define("CopyWorld", {
+export class CopyWorld extends Command.Service<CopyWorld>()("CopyWorld", {
 	args: { worldId: Schema.String, pass: Schema.String },
-	messages: [
-		Message.SucceededCopyWorld,
-		Message.RefusedFullGalaxy,
-		Message.FoundWorldPrivate,
-		Message.FoundWorldGone,
-		Message.ExpiredPass,
-		Message.Failed,
-	],
-	execute: ({ worldId, pass }) =>
-		apiAs(pass).pipe(
-			Effect.flatMap((api) => api.worlds.copy({ params: { worldId } })),
-			Effect.flatMap((info) =>
-				Clock.currentTimeMillis.pipe(
-					Effect.map((at) => Message.SucceededCopyWorld({ info, at })),
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Api.useSync((api) => ({ worldId, pass }) =>
+			api.as(pass).pipe(
+				Effect.flatMap((client) =>
+					client.worlds.copy({ params: { worldId } }),
 				),
+				Effect.flatMap((info) =>
+					Clock.currentTimeMillis.pipe(
+						Effect.map((at) => Message.SucceededCopyWorld({ info, at })),
+					),
+				),
+				Effect.catchTags({
+					WorldIsPrivate: () =>
+						Effect.succeed(Message.FoundWorldPrivate({ worldId })),
+					WorldNotFound: () =>
+						Effect.succeed(Message.FoundWorldGone({ worldId })),
+					GalaxyIsFull: () => Effect.succeed(Message.RefusedFullGalaxy()),
+					NotSignedIn: () => Effect.succeed(Message.ExpiredPass()),
+				}),
+				Effect.catch(failed),
+				Effect.zipWith(Effect.sleep(SEED_FLIGHT_MS), (message) => message, {
+					concurrent: true,
+				}),
 			),
-			Effect.catchTags({
-				WorldIsPrivate: () =>
-					Effect.succeed(Message.FoundWorldPrivate({ worldId })),
-				WorldNotFound: () =>
-					Effect.succeed(Message.FoundWorldGone({ worldId })),
-				GalaxyIsFull: () => Effect.succeed(Message.RefusedFullGalaxy()),
-				NotSignedIn: () => Effect.succeed(Message.ExpiredPass()),
-			}),
-			Effect.catch(failed),
-			Effect.zipWith(Effect.sleep(SEED_FLIGHT_MS), (message) => message, {
-				concurrent: true,
-			}),
 		),
-});
+	);
+}
 
 /**
  * Places a thing. It falls in through the live connection, as in every
  * other tab. The answer goes into your undo history.
  */
-export const PlaceThing = Command.define("PlaceThing", {
+export class PlaceThing extends Command.Service<PlaceThing>()("PlaceThing", {
 	args: {
 		worldId: Schema.String,
 		pass: Schema.String,
@@ -243,113 +290,162 @@ export const PlaceThing = Command.define("PlaceThing", {
 		y: Schema.Number,
 		via: Via,
 	},
-	messages: [Message.SucceededPlace, Message.Failed],
-	execute: ({ worldId, pass, kind, x, y, via }) =>
-		apiAs(pass).pipe(
-			Effect.flatMap((api) =>
-				api.worlds.place({ params: { worldId }, payload: { kind, x, y } }),
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Api.useSync((api) => ({ worldId, pass, kind, x, y, via }) =>
+			api.as(pass).pipe(
+				Effect.flatMap((client) =>
+					client.worlds.place({
+						params: { worldId },
+						payload: { kind, x, y },
+					}),
+				),
+				Effect.map((thing) => Message.SucceededPlace({ worldId, thing, via })),
+				Effect.catchTag("WorldIsFull", () =>
+					Effect.succeed(Message.Failed({ error: "full" })),
+				),
+				Effect.catch(failed),
 			),
-			Effect.map((thing) => Message.SucceededPlace({ worldId, thing, via })),
-			Effect.catchTag("WorldIsFull", () =>
-				Effect.succeed(Message.Failed({ error: "full" })),
-			),
-			Effect.catch(failed),
 		),
-});
+	);
+}
 
-export const EraseThing = Command.define("EraseThing", {
+export class EraseThing extends Command.Service<EraseThing>()("EraseThing", {
 	args: {
 		worldId: Schema.String,
 		pass: Schema.String,
 		thing: Thing,
 		via: Via,
 	},
-	messages: [Message.SucceededErase, Message.Failed],
-	execute: ({ worldId, pass, thing, via }) =>
-		apiAs(pass).pipe(
-			Effect.flatMap((api) =>
-				api.worlds.erase({ params: { worldId, thingId: thing.id } }),
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Api.useSync((api) => ({ worldId, pass, thing, via }) =>
+			api.as(pass).pipe(
+				Effect.flatMap((client) =>
+					client.worlds.erase({ params: { worldId, thingId: thing.id } }),
+				),
+				Effect.as(Message.SucceededErase({ worldId, thing, via })),
+				Effect.catch(failed),
 			),
-			Effect.as(Message.SucceededErase({ worldId, thing, via })),
-			Effect.catch(failed),
 		),
-});
+	);
+}
 
 /** Waits while a cleared crater is swept away. */
-export const SweepCrater = Command.define("SweepCrater", {
-	args: { worldId: Schema.String },
-	messages: [Message.SweptCrater],
-	execute: ({ worldId }) =>
+export const SweepCrater = Command.make(
+	"SweepCrater",
+	{ args: { worldId: Schema.String } },
+	({ worldId }) =>
 		Effect.sleep(SWEEP_MS).pipe(Effect.as(Message.SweptCrater({ worldId }))),
-});
+);
 
 /** Waits out a long press. `update` erases only if it is still the same press. */
-export const HoldPress = Command.define("HoldPress", {
-	args: { id: Schema.Number },
-	messages: [Message.HeldPress],
-	execute: ({ id }) =>
+export const HoldPress = Command.make(
+	"HoldPress",
+	{ args: { id: Schema.Number } },
+	({ id }) =>
 		Effect.sleep(LONG_PRESS_MS).pipe(Effect.as(Message.HeldPress({ id }))),
-});
+);
 
-export const SetPrivacy = Command.define("SetPrivacy", {
+/** Changes who may see a world. Every tab hears the change through the live connection. */
+export class SetPrivacy extends Command.Service<SetPrivacy>()("SetPrivacy", {
 	args: {
 		worldId: Schema.String,
 		pass: Schema.String,
 		isPrivate: Schema.Boolean,
 	},
-	messages: [Message.CompletedWorldChange, Message.Failed],
-	execute: ({ worldId, pass, isPrivate }) =>
-		apiAs(pass).pipe(
-			Effect.flatMap((api) =>
-				api.worlds.setPrivacy({ params: { worldId }, payload: { isPrivate } }),
+	success: MessageOrNoop,
+}) {
+	static readonly layer = this.toLayer(
+		Api.useSync((api) => ({ worldId, pass, isPrivate }) =>
+			api.as(pass).pipe(
+				Effect.flatMap((client) =>
+					client.worlds.setPrivacy({
+						params: { worldId },
+						payload: { isPrivate },
+					}),
+				),
+				Effect.as(Component.noop),
+				Effect.catch(failed),
 			),
-			Effect.as(Message.CompletedWorldChange()),
-			Effect.catch(failed),
 		),
-});
+	);
+}
 
-export const CollapseWorld = Command.define("CollapseWorld", {
-	args: { worldId: Schema.String, pass: Schema.String },
-	messages: [Message.CompletedWorldChange, Message.Failed],
-	execute: ({ worldId, pass }) =>
-		apiAs(pass).pipe(
-			Effect.flatMap((api) => api.worlds.collapse({ params: { worldId } })),
-			Effect.as(Message.CompletedWorldChange()),
-			Effect.catch(failed),
+/** Deletes a world. Every tab that watches it hears it crumble. */
+export class CollapseWorld extends Command.Service<CollapseWorld>()(
+	"CollapseWorld",
+	{
+		args: { worldId: Schema.String, pass: Schema.String },
+		success: MessageOrNoop,
+	},
+) {
+	static readonly layer = this.toLayer(
+		Api.useSync((api) => ({ worldId, pass }) =>
+			api.as(pass).pipe(
+				Effect.flatMap((client) =>
+					client.worlds.collapse({ params: { worldId } }),
+				),
+				Effect.as(Component.noop),
+				Effect.catch(failed),
+			),
 		),
-});
+	);
+}
 
 /** Waits for the crumble to finish before the view moves on. */
-export const FinishCrumble = Command.define("FinishCrumble", {
-	args: { worldId: Schema.String },
-	messages: [Message.FinishedCrumble],
-	execute: ({ worldId }) =>
+export const FinishCrumble = Command.make(
+	"FinishCrumble",
+	{ args: { worldId: Schema.String } },
+	({ worldId }) =>
 		Effect.sleep(CRUMBLE_MS + CRUMBLE_EXIT_PAUSE_MS).pipe(
 			Effect.andThen(Clock.currentTimeMillis),
 			Effect.map((at) => Message.FinishedCrumble({ worldId, at })),
 		),
-});
+);
 
-export const ExpireDeleteConfirm = Command.define("ExpireDeleteConfirm", {
-	messages: [Message.ExpiredDeleteConfirm],
-	execute: Effect.sleep(DELETE_CONFIRM_DELAY).pipe(
-		Effect.as(Message.ExpiredDeleteConfirm()),
-	),
-});
+export const ExpireDeleteConfirm = Command.make(
+	"ExpireDeleteConfirm",
+	{ args: {} },
+	() =>
+		Effect.sleep(DELETE_CONFIRM_DELAY).pipe(
+			Effect.as(Message.ExpiredDeleteConfirm()),
+		),
+);
 
 /**
  * Copies a world's link. When the clipboard refuses or never answers, as in
  * a tab without focus, the toast shows the link instead, to copy by hand.
  */
-export const CopyLink = Command.define("CopyLink", {
-	args: { worldId: Schema.String },
-	messages: [Message.CopiedLink],
-	execute: ({ worldId }) => {
-		const link = `${location.origin}${worldRouter({ worldId })}`;
+export const CopyLink = Command.make(
+	"CopyLink",
+	{ args: { worldId: Schema.String } },
+	({ worldId }) => {
+		const link = `${location.origin}${worldPath(worldId)}`;
 		return Effect.tryPromise(() => navigator.clipboard.writeText(link)).pipe(
 			Effect.timeout(CLIPBOARD_TIMEOUT),
 			Effect.as(Message.CopiedLink({ text: "copied" })),
 			Effect.catch(() => Effect.succeed(Message.CopiedLink({ text: link }))),
 		);
 	},
-});
+);
+
+/** The Layers of every Command above, with the services they share: the API and the one speaker. */
+export const commandsLayer = Layer.mergeAll(
+	SaveIdentity.layer,
+	SaveGalaxy.layer,
+	OpenSpeaker.layer,
+	PlayCues.layer,
+	SetMuted.layer,
+	SignIn.layer,
+	CreateWorld.layer,
+	LoadPreview.layer,
+	LoadWorld.layer,
+	CopyWorld.layer,
+	PlaceThing.layer,
+	EraseThing.layer,
+	SetPrivacy.layer,
+	CollapseWorld.layer,
+).pipe(Layer.provideMerge(Layer.mergeAll(Api.layer, Speaker.layer)));
